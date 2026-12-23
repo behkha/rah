@@ -1,0 +1,17 @@
+/dist/
+/build/bin/
+node_modules/
+*.log
+.DS_Store
+# Private: share links and keys never enter the repo
+configs.txt
+*links*.txt
+inbounds.txt
+working-configs.txt
+warp*.json
+state.json
+# Notes with private context stay on this computer
+/STATE.md
+/design/
+/.impeccable/
+/notes/

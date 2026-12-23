@@ -1,0 +1,170 @@
+package engine
+
+import (
+	"encoding/json"
+	"strings"
+)
+
+type obj = map[string]any
+
+// Route is one concrete way to connect: a config, the address it dials and the setup it uses.
+type Route struct {
+	Link  *Link
+	Front bool   // through Cloudflare: Addr may be any Cloudflare address
+	Addr  string // address to dial; empty keeps the link's own
+	Setup Setup
+	ECH   string // the domain's current key, for setups that hide the name
+}
+
+func (r Route) addr() string { return first(r.Addr, r.Link.Address) }
+
+// outbounds builds what the core needs to dial the route, bound to iface (empty: no binding). The first one is the way
+// in; its tag is given.
+func (r Route) outbounds(tag, iface string) []obj {
+	l, addr := r.Link, r.addr()
+	domain := l.domain()
+	sock := obj{}
+	if iface != "" {
+		sock["interface"] = iface
+	}
+	stream := obj{"network": map[bool]string{true: "raw", false: l.Network}[l.Network == "tcp"], "security": l.Security, "sockopt": sock}
+	out := obj{"tag": tag, "protocol": l.Protocol, "streamSettings": stream}
+
+	// The core refuses VLESS and Trojan without TLS to a public IP. These configs are the owner's own, so the outbound
+	// names a local address and a second one, which does the dialing, puts the real one back.
+	dial, all := addr, []obj{out}
+	if l.Security == "none" && (l.Protocol == "vless" || l.Protocol == "trojan") {
+		dial = "edge.lan"
+		hop := obj{"tag": tag + "-hop", "protocol": "freedom", "settings": obj{"redirect": joinHostPort(addr, first2(r.Setup.Port, l.Port))}, "streamSettings": obj{"sockopt": sock}}
+		all = append(all, hop)
+		sock = obj{"dialerProxy": tag + "-hop"}
+		stream["sockopt"] = sock
+	}
+
+	port := l.Port
+	if r.Setup.Port > 0 {
+		port = r.Setup.Port
+	}
+	set := obj{"address": dial, "port": port}
+	if r.Setup.Mux > 0 && l.canMux() {
+		set["multiplex"] = obj{"maxInnerConns": r.Setup.Mux, "xudpMaxInnerConns": r.Setup.Mux, "xudpProxyUDP443": "reject"}
+	}
+	out["settings"] = set
+	switch l.Protocol {
+	case "vless":
+		set["id"], set["encryption"] = l.secret, first(l.encryption, "none")
+		if l.flow != "" {
+			set["flow"] = l.flow
+		}
+	case "trojan":
+		set["password"] = l.secret
+	case "vmess":
+		set["id"], set["security"] = l.secret, first(l.cipher, "auto")
+	case "ss":
+		out["protocol"] = "shadowsocks"
+		set["method"], set["password"] = l.cipher, l.secret
+	case "hysteria2":
+		out["protocol"] = "hysteria"
+		set["version"] = 2
+		quic := obj{"congestion": "bbr"}
+		if l.up != "" && l.down != "" {
+			quic = obj{"congestion": "brutal", "brutalUp": l.up + " mbps", "brutalDown": l.down + " mbps"}
+		}
+		mask := obj{"quicParams": quic}
+		if l.obfs == "salamander" {
+			mask["udp"] = []obj{{"type": "salamander", "settings": obj{"password": l.obfsPassword}}}
+		}
+		stream["hysteriaSettings"] = obj{"version": 2, "auth": l.secret}
+		stream["finalmask"] = mask
+	}
+
+	host := l.hostHeader()
+	switch r.Setup.Name {
+	case NamePort:
+		host = joinHostPort(domain, port)
+	case NameCase:
+		host = mixCase(host)
+	}
+	path := first(l.path, "/")
+	switch l.Network {
+	case "tcp":
+		if l.headerType == "http" {
+			stream["rawSettings"] = obj{"header": obj{"type": "http", "request": obj{"path": []string{path}, "headers": obj{"Host": []string{host}}}}}
+		}
+	case "ws":
+		stream["wsSettings"] = obj{"path": path, "host": host}
+	case "httpupgrade":
+		stream["httpupgradeSettings"] = obj{"path": path, "host": host}
+	case "grpc":
+		stream["grpcSettings"] = obj{"serviceName": first(l.serviceName, l.path), "multiMode": l.mode == "multi", "authority": host}
+	case "xhttp":
+		x := obj{"path": path, "host": host}
+		if m := first(r.Setup.Mode, l.mode); m != "" {
+			x["mode"] = m
+		}
+		e := l.safeExtra()
+		if r.Setup.Pool > 0 {
+			e["xmux"] = obj{"maxConnections": r.Setup.Pool, "hMaxRequestTimes": "600-900", "hMaxReusableSecs": "1800-3000"}
+		}
+		if len(e) > 0 {
+			x["extra"] = e
+		}
+		stream["xhttpSettings"] = x
+	}
+
+	fp := first(r.Setup.Look, l.fp, "chrome")
+	switch l.Security {
+	case "tls":
+		name := l.serverName()
+		if r.Setup.Name == NameCase {
+			name = mixCase(name)
+		}
+		t := obj{"serverName": name, "fingerprint": fp}
+		if l.Network == "hysteria" || r.Setup.H3 {
+			t = obj{"serverName": name, "alpn": []string{"h3"}}
+		} else if l.alpn != "" {
+			t["alpn"] = strings.Split(l.alpn, ",")
+		}
+		if r.Setup.Name == NameECH {
+			t["echConfigList"] = first(r.ECH, "AQEBAQ==") // without a key: a wrong one, so the name never goes out in the clear
+		}
+		if l.pinned != "" {
+			t["pinnedPeerCertSha256"] = l.pinned
+		}
+		stream["tlsSettings"] = t
+	case "reality":
+		stream["realitySettings"] = obj{"serverName": l.serverName(), "fingerprint": fp, "publicKey": l.publicKey,
+			"shortId": l.shortID, "spiderX": first(l.spiderX, "/"), "mldsa65Verify": l.mldsa}
+	}
+	if f := r.Setup.fragment(); f != nil && l.Security != "none" && !r.Setup.H3 && l.Network != "hysteria" {
+		stream["finalmask"] = obj{"tcp": []obj{{"type": "fragment", "settings": f}}}
+	}
+	return all
+}
+
+// extraKeys are the XHTTP settings a link may bring along. The rest is dropped: "downloadSettings", for one, can name
+// files to read and write, and the helper that runs this has the rights to do so.
+var extraKeys = map[string]bool{"xPaddingBytes": true, "xPaddingObfsMode": true, "xPaddingKey": true, "xPaddingHeader": true,
+	"xPaddingPlacement": true, "xPaddingMethod": true, "uplinkHTTPMethod": true, "sessionIDPlacement": true, "sessionIDKey": true,
+	"sessionIDTable": true, "sessionIDLength": true, "seqPlacement": true, "seqKey": true, "uplinkDataPlacement": true,
+	"uplinkDataKey": true, "uplinkChunkSize": true, "noGRPCHeader": true, "noSSEHeader": true, "scMaxEachPostBytes": true,
+	"scMinPostsIntervalMs": true, "scMaxBufferedPosts": true, "scStreamUpServerSecs": true, "xmux": true, "headers": true}
+
+func (l *Link) safeExtra() obj {
+	in, out := obj{}, obj{}
+	if len(l.extra) > 0 && json.Unmarshal(l.extra, &in) == nil {
+		for k, v := range in {
+			if extraKeys[k] {
+				out[k] = v
+			}
+		}
+	}
+	return out
+}
+
+func first2(a, b int) int {
+	if a != 0 {
+		return a
+	}
+	return b
+}

@@ -1,0 +1,60 @@
+name: Windows
+on:
+  push:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build-and-try:
+    runs-on: windows-latest
+    timeout-minutes: 40
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.27.5'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Build the app
+        run: |
+          mkdir -p dist/windows
+          curl -sSfL -o wintun.zip https://www.wintun.net/builds/wintun-0.14.1.zip
+          echo "07c256185d6ee3652e09fa55c0b673e2624b565e02c4b9091c79ca7d2f24ef51  wintun.zip" | sha256sum -c
+          unzip -q wintun.zip && cp wintun/bin/amd64/wintun.dll dist/windows/ && cp wintun/LICENSE.txt dist/windows/wintun-license.txt
+          go vet . ./engine
+          go build -tags production -trimpath -ldflags="-s -w -H windowsgui" -o dist/windows/Rah.exe .
+          go build -tags lab -o farend.exe ./cmd/farend
+          ls -la dist/windows
+      - name: Build the installer
+        run: |
+          MK="/c/Program Files (x86)/NSIS/makensis.exe"
+          [ -f "$MK" ] || choco install nsis -y --no-progress
+          "$MK" //V2 build/rah.nsi && ls -la dist/Rah-Setup.exe
+      - name: Install and try it like a person would
+        run: |
+          mkdir -p try && T=$(cygpath -w "$PWD/try")
+          (./farend.exe "$T" > try/farend.out 2>&1 &)
+          for i in $(seq 1 20); do [ -f try/configs.txt ] && break; sleep 1; done; cat try/farend.out
+          cp dist/Rah-Setup.exe try/ && (cd try && powershell -Command "Start-Process .\\Rah-Setup.exe -ArgumentList '/S' -Wait")
+          node build/test/drive.mjs "$(cygpath -m "$PWD/try")"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: report
+          path: |
+            try/*.png
+            try/*.txt
+            try/*.log
+            try/*.out
+            !try/configs.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: Rah-Windows
+          path: |
+            dist/Rah-Setup.exe
+            dist/windows/*

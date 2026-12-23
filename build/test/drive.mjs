@@ -1,0 +1,108 @@
+// Drives the installed app through its own window, over the browser debugging port, and checks what the computer does.
+import { execFileSync, spawnSync } from "node:child_process";
+import { readFileSync, writeFileSync, existsSync } from "node:fs";
+const dir = process.argv[2], out = [];
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+const ps = c => { const r = spawnSync("powershell", ["-NoProfile", "-Command", c], { encoding: "utf8" }); return (r.stdout + r.stderr).trim(); };
+const curl = (...a) => { const r = spawnSync("curl.exe", ["-s", "-m", "15", ...a], { encoding: "utf8" }); return r.stdout.trim(); };
+const log = () => existsSync(`${dir}/farend.log`) ? readFileSync(`${dir}/farend.log`, "utf8") : "";
+let failed = 0;
+const check = (name, ok, more = "") => { if (!ok) failed++; const l = `${ok ? "PASS" : "FAIL"}  ${name}${more ? "  | " + String(more).replace(/\s+/g, " ").slice(0, 260) : ""}`; out.push(l); console.log(l); };
+
+let ws, id = 0; const wait = new Map();
+async function attach() {
+  for (let i = 0; i < 60; i++) {
+    try {
+      const t = (await (await fetch("http://127.0.0.1:9333/json")).json()).find(x => x.type === "page");
+      if (t) { ws = new WebSocket(t.webSocketDebuggerUrl); await new Promise((r, j) => { ws.onopen = r; ws.onerror = j; }); ws.onmessage = m => { const d = JSON.parse(m.data); wait.get(d.id)?.(d.result ?? d); wait.delete(d.id); }; return true; }
+    } catch { }
+    await sleep(1000);
+  }
+  return false;
+}
+const send = (method, params = {}) => new Promise(r => { wait.set(++id, r); ws.send(JSON.stringify({ id, method, params })); });
+const js = async e => (await send("Runtime.evaluate", { expression: e, awaitPromise: true, returnByValue: true })).result?.value;
+const shot = async n => { const r = await send("Page.captureScreenshot", { format: "png" }); if (r.data) writeFileSync(`${dir}/${n}.png`, Buffer.from(r.data, "base64")); };
+const screen = n => ps(`Add-Type -AssemblyName System.Windows.Forms,System.Drawing; $b=[System.Windows.Forms.Screen]::PrimaryScreen.Bounds; $i=New-Object System.Drawing.Bitmap $b.Width,$b.Height; [System.Drawing.Graphics]::FromImage($i).CopyFromScreen($b.Location,[System.Drawing.Point]::Empty,$b.Size); $i.Save('${dir}\\${n}.png')`);
+const state = () => js(`fetch("/api/state").then(r=>r.json())`);
+const until = async (f, secs) => { for (let i = 0; i < secs * 2; i++) { const s = await state(); if (s && f(s)) return s; await sleep(500); } return null; };
+const press = sel => js(`document.querySelector(${JSON.stringify(sel)}).click()`);
+const start = () => ps(`$env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS='--remote-debugging-port=9333'; Start-Process 'C:\\Program Files\\Rah\\Rah.exe'`);
+const card = () => ps("(Get-NetAdapter -Name Rah -ErrorAction SilentlyContinue).Status");
+
+try {
+  check("installed files", ["Rah.exe", "wintun.dll", "Uninstall.exe"].every(f => existsSync(`C:/Program Files/Rah/${f}`)));
+  check("helper service runs", /Running/.test(ps("(Get-Service RahHelper).Status")), ps("(Get-Service RahHelper).Status"));
+  start();
+  check("window opens", await attach());
+  let s = await until(s => s.network && s.configs.length, 40);
+  check("network recognised, configs taken in", !!s, s && `${s.network.name}, ${s.configs.length} configs`);
+  check("knows it is on Windows", s?.windows);
+  check("starts with the computer after a first install", s?.login, ps("(Get-ItemProperty 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Run').rah"));
+  check("private import file is gone", !existsSync(`${process.env.APPDATA}/Rah/configs.txt`));
+  await shot("1-off"); screen("1-desktop");
+
+  await press("#main");
+  s = await until(s => s.phase === "on", 90);
+  check("connects", !!s, s ? s.now?.name : JSON.stringify((await state())?.note));
+  await sleep(1500); await shot("2-on"); screen("2-desktop");
+  check("virtual network card is up", card() === "Up", card());
+  check("names are asked through it", /172\.19\.0\.2/.test(ps("(Get-DnsClientServerAddress -InterfaceAlias Rah -AddressFamily IPv4).ServerAddresses")));
+  check("name lookup works", /\d+\.\d+\.\d+\.\d+/.test(ps("(Resolve-DnsName www.wikipedia.org -Type A).IPAddress")), ps("(Resolve-DnsName www.wikipedia.org -Type A).IPAddress"));
+  let before = log().length;
+  const code = curl("-o", "NUL", "-w", "%{http_code} %{remote_ip}", "https://www.wikipedia.org/");
+  check("a program without any proxy setting reaches a site", code.startsWith("200"), code);
+  await sleep(500);
+  const seen = log().slice(before);
+  check("and it really went through the tunnel", seen.includes(code.split(" ")[1] ?? "none") || /wikipedia/.test(seen), seen.split("\n").filter(l => /accepted/.test(l)).slice(-2).join(" ; "));
+  check("UDP goes through as well", /answer/.test(ps(`$u=New-Object System.Net.Sockets.UdpClient; $u.Client.ReceiveTimeout=6000; $q=New-Object byte[] 48; $q[0]=0x1B; [void]$u.Send($q,48,'216.239.35.0',123); $e=New-Object System.Net.IPEndPoint([System.Net.IPAddress]::Any,0); try{ $r=$u.Receive([ref]$e); 'answer '+$r.Length }catch{ 'none '+$_ }`)));
+
+  s = await until(s => s.checked && !s.find, 240);
+  check("the search ends with a ranking", !!s && s.configs.some(c => c.down > 0), s && s.configs.map(c => `${c.name} ${c.state} ${Math.round(c.down)}/${Math.round(c.up)} ${c.setup ?? ""}`).join("; "));
+  check("still connected after the search", s?.phase === "on");
+  await press("#toconfigs"); await sleep(600); await shot("3-configs"); await press("#back");
+  await sleep(300); await press("#gear"); await sleep(600); await shot("4-settings");
+  await js(`[...document.querySelectorAll('#sets .row')].find(r=>r.textContent.startsWith('DNS')).click()`); await sleep(400); await shot("5-dns");
+  await js(`[...document.querySelectorAll('#dnslist input')][1].click(); document.querySelector('#dnssave').click()`); await sleep(6000);
+  check("the computer's own DNS can be chosen", /Saved/.test(await js("document.querySelector('#dnssaid').textContent")), await js("document.querySelector('#dnssaid').textContent"));
+  s = await until(s => s.phase === "on", 60);
+  check("connected again with it", !!s && curl("-o", "NUL", "-w", "%{http_code}", "https://www.wikipedia.org/") === "200");
+  await js(`fetch("/api/do",{method:"POST",headers:{"X-Rah":"1","Content-Type":"application/json"},body:JSON.stringify({do:"dns",text:""})}).then(r=>r.json())`);
+  await until(s => s.phase === "on", 60);
+  await press("#back"); await press("#back"); await sleep(500);
+
+  await press("#main");
+  s = await until(s => s.phase === "off", 30);
+  check("disconnects", !!s); await sleep(1500);
+  check("network card is gone", card() === "", card());
+  before = log().length;
+  check("internet works without it", curl("-o", "NUL", "-w", "%{http_code}", "https://www.wikipedia.org/") === "200");
+  await sleep(300); check("and no longer uses the tunnel", !/accepted/.test(log().slice(before).split("\n").filter(l => /:443/.test(l)).join("")));
+
+  await press("#main"); await until(s => s.phase === "on", 60);
+  ps("Get-Process Rah | Where-Object SessionId -ne 0 | Stop-Process -Force"); await sleep(5000);
+  check("after a crash of the app the tunnel goes away by itself", card() === "", card());
+  check("and the internet still works", curl("-o", "NUL", "-w", "%{http_code}", "https://www.wikipedia.org/") === "200");
+
+  start(); await sleep(2000);
+  check("starts again", await attach());
+  s = await until(s => s.phase === "on", 90);
+  check("and is connected again without being asked", !!s);
+  await js(`fetch("/api/do",{method:"POST",headers:{"X-Rah":"1","Content-Type":"application/json"},body:JSON.stringify({do:"whole",on:false})}).then(r=>r.json())`);
+  await sleep(2500); s = await until(s => s.phase === "on", 60);
+  const reg = () => ps("$p=Get-ItemProperty 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Internet Settings'; \"$($p.ProxyEnable) $($p.ProxyServer)\"");
+  check("browsers only: the system proxy points at the app", /^1 127\.0\.0\.1:\d+/.test(reg()), reg());
+  check("and a page answers through it", curl("-x", "http://" + reg().split(" ")[1], "-o", "NUL", "-w", "%{http_code}", "https://www.wikipedia.org/") === "200");
+  await press("#main"); await until(s => s.phase === "off", 30); await sleep(800);
+  check("and is off after disconnecting", /^0/.test(reg()), reg());
+  await js(`fetch("/api/do",{method:"POST",headers:{"X-Rah":"1","Content-Type":"application/json"},body:JSON.stringify({do:"whole",on:true})}).then(r=>r.json())`);
+  await shot("6-end");
+  ps("Get-Process Rah | Where-Object SessionId -ne 0 | Stop-Process -Force");
+} catch (e) { check("the test itself ran to the end", false, e.stack); }
+
+ps("Start-Process 'C:\\Program Files\\Rah\\Uninstall.exe' -ArgumentList '/S' -Wait"); await sleep(6000);
+check("uninstall removes the service", !/Running|Stopped/.test(ps("(Get-Service RahHelper -ErrorAction SilentlyContinue).Status")));
+check("uninstall removes the program", !existsSync("C:/Program Files/Rah/Rah.exe"));
+writeFileSync(`${dir}/report.txt`, out.join("\n") + "\n");
+console.log(failed ? `${failed} checks failed` : "all checks passed");
+process.exit(failed ? 1 : 0);

@@ -1,0 +1,31 @@
+//go:build lab
+
+// lab runs a search from the command line. A development tool, not shipped.
+package main
+
+import (
+	"fmt"
+	"os"
+
+	"rah/engine"
+)
+
+func main() {
+	text := ""
+	for _, f := range os.Args[1:] {
+		if f == "-saver" {
+			continue
+		}
+		b, err := os.ReadFile(f)
+		if err != nil {
+			fmt.Println(err)
+			os.Exit(1)
+		}
+		text += string(b) + "\n"
+	}
+	if os.Getenv("LAB") == "names" {
+		engine.LabNames(text)
+		return
+	}
+	engine.LabFind(text, os.Args[1] == "-saver")
+}

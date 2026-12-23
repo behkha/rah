@@ -1,0 +1,103 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Rah</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header class="bar">
+  <button class="ib back" id="back" aria-label="Back" hidden><svg class="ic"><use href="#back-i"/></svg></button>
+  <span class="cap" id="cap">Rah</span>
+  <button class="ib gear" id="gear" aria-label="Settings"><svg class="ic"><use href="#gear-i"/></svg></button>
+  <button class="ib win" id="min" aria-label="Minimise"><svg class="ic"><use href="#min-i"/></svg></button>
+  <button class="ib win" id="close" aria-label="Close"><svg class="ic"><use href="#off-i"/></svg></button>
+</header>
+
+<main id="home" class="page">
+  <section class="field" id="field" aria-live="polite">
+    <div class="place"><svg class="ic"><use id="kind" href="#wifi-i"/></svg><span id="place"></span></div>
+    <h1 class="big" id="name"></h1>
+    <div class="st"><svg class="ic"><use id="sticon" href="#dots-i"/></svg><span id="status"></span></div>
+    <div class="look" id="look" hidden><span id="looktext"></span><div class="prog" id="prog"><i></i><i></i><i></i><i></i></div></div>
+    <button class="cbtn" id="main"><span id="mainlabel"></span><span class="disc"><svg class="ic"><use id="mainicon" href="#pow-i"/></svg></span></button>
+  </section>
+  <section class="lo">
+    <dl class="facts" id="facts">
+      <div><dd id="down"></dd><dt>down</dt></div>
+      <div><dd id="up"></dd><dt>up</dt></div>
+      <div><dd id="open"></dd><dt>to open a page</dt></div>
+    </dl>
+    <div>
+      <button class="row" id="toconfigs"><span id="cfg"></span><span class="v">All configs <svg class="ic"><use href="#chev-i"/></svg></span></button>
+      <div class="foot" id="foot"><span id="checked"></span><button class="sbtn" id="find"></button></div>
+      <div class="note" id="note" role="status" hidden><span id="notetext"></span><button class="sbtn" id="noteact"></button><button class="ib" id="noteoff" aria-label="Dismiss"><svg class="ic"><use href="#off-i"/></svg></button></div>
+    </div>
+  </section>
+</main>
+
+<main id="configs" class="page sub" hidden>
+  <div class="head"><h2>Configs</h2><button class="sbtn" id="toadd">Add</button></div>
+  <div class="cols" id="cols"><span></span><span>down</span><span>up</span><span>opens</span></div>
+  <div class="scroll" id="list"></div>
+  <div class="blk" id="pick"></div>
+</main>
+
+<main id="add" class="page sub" hidden>
+  <div class="head"><h2>Add configs</h2></div>
+  <label for="links">Config links, or a subscription address</label>
+  <textarea id="links" spellcheck="false" autocomplete="off" autocapitalize="off"></textarea>
+  <div class="blk scroll" id="found" hidden></div>
+  <button class="cbtn wide" id="doadd" disabled></button>
+</main>
+
+<main id="phone" class="page sub" hidden>
+  <div class="head"><h2 id="phonename"></h2></div>
+  <div class="qr" id="qr"></div>
+  <p id="phonehint" hidden></p>
+  <button class="cbtn wide" id="copy">Copy link</button>
+</main>
+
+<main id="settings" class="page sub" hidden>
+  <div class="head"><h2>Settings</h2></div>
+  <div class="scroll" id="sets"></div>
+</main>
+
+<main id="dns" class="page sub" hidden>
+  <div class="head"><h2>DNS</h2></div>
+  <div class="blk" id="dnslist" role="radiogroup" aria-label="DNS"></div>
+  <input id="dnsown" aria-label="DNS address" spellcheck="false" autocomplete="off" placeholder="1.2.3.4 or https://…" hidden>
+  <p class="said" id="dnssaid" role="status"></p>
+  <button class="cbtn wide" id="dnssave">Save</button>
+</main>
+
+<main id="net" class="page sub" hidden>
+  <div class="head"><h2>Network</h2></div>
+  <label for="nname">Name</label><input id="nname" maxlength="24" autocomplete="off">
+  <label for="nplace">Place</label><input id="nplace" maxlength="24" autocomplete="off" placeholder="Home">
+  <fieldset id="colors"><legend>Colour</legend></fieldset>
+  <button class="cbtn wide" id="nsave">Save</button>
+  <button class="tbtn" id="nforget">Forget this network</button>
+</main>
+
+<svg width="0" height="0" aria-hidden="true" style="position:absolute">
+  <symbol id="wifi-i" viewBox="0 0 19 19"><path d="M2 7.5a11 11 0 0 1 15 0M4.8 10.6a7 7 0 0 1 9.4 0M7.4 13.4a3 3 0 0 1 4.2 0M9.5 15.6v.01"/></symbol>
+  <symbol id="cable-i" viewBox="0 0 19 19"><path d="M6 3v4M13 3v4M4 7h11v3a5.5 5.5 0 0 1-11 0zM9.5 15.5V17"/></symbol>
+  <symbol id="mobile-i" viewBox="0 0 19 19"><rect x="5.5" y="2.5" width="8" height="14" rx="2"/></symbol>
+  <symbol id="gear-i" viewBox="0 0 19 19"><path d="M3 5.5h7M14 5.5h2M3 13.5h2M9 13.5h7"/><circle cx="12" cy="5.5" r="2"/><circle cx="7" cy="13.5" r="2"/></symbol>
+  <symbol id="pow-i" viewBox="0 0 19 19"><path d="M9.5 2.5v6M5.5 4.8a6.4 6.4 0 1 0 8 0"/></symbol>
+  <symbol id="ok-i" viewBox="0 0 19 19"><path d="M4 9.8l3.6 3.6L15 5.8"/></symbol>
+  <symbol id="chev-i" viewBox="0 0 19 19"><path d="M7 4l5.5 5.5L7 15"/></symbol>
+  <symbol id="back-i" viewBox="0 0 19 19"><path d="M12 4L6.5 9.5 12 15"/></symbol>
+  <symbol id="off-i" viewBox="0 0 19 19"><path d="M5 5l9 9M14 5l-9 9"/></symbol>
+  <symbol id="min-i" viewBox="0 0 19 19"><path d="M4 9.5h11"/></symbol>
+  <symbol id="dots-i" viewBox="0 0 19 19"><path stroke-width="2.8" d="M4 9.5h.01M9.5 9.5h.01M15 9.5h.01"/></symbol>
+  <symbol id="warn-i" viewBox="0 0 19 19"><path d="M9.5 3l7 12.5h-14zM9.5 8v3.6M9.5 13.6v.01"/></symbol>
+  <symbol id="plus-i" viewBox="0 0 19 19"><path d="M9.5 4v11M4 9.5h11"/></symbol>
+  <symbol id="again-i" viewBox="0 0 19 19"><path d="M15.5 9.5a6 6 0 1 1-1.9-4.4M15.5 2.8v3.4h-3.4"/></symbol>
+</svg>
+<script src="qrcode.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
