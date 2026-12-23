@@ -14,6 +14,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"slices"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -149,6 +150,10 @@ func window(hidden bool) error {
 	ctx, stop := context.WithCancel(context.Background())
 	defer stop()
 
+	var browserArgs []string
+	if p, err := strconv.ParseUint(os.Getenv("RAH_DEBUG_PORT"), 10, 16); err == nil { // the automatic test looks in through this
+		browserArgs = append(browserArgs, fmt.Sprintf("--remote-debugging-port=%d", p))
+	}
 	var app *application.App
 	var win *application.WebviewWindow
 	var atLogin atomic.Bool
@@ -181,7 +186,7 @@ func window(hidden bool) error {
 			return nil
 		}, atLogin.Load)},
 		Mac:     application.MacOptions{ApplicationShouldTerminateAfterLastWindowClosed: false},
-		Windows: application.WindowsOptions{DisableQuitOnLastWindowClosed: true, WebviewUserDataPath: filepath.Join(dataDir(), "webview")},
+		Windows: application.WindowsOptions{DisableQuitOnLastWindowClosed: true, WebviewUserDataPath: filepath.Join(dataDir(), "webview"), AdditionalBrowserArgs: browserArgs},
 		SingleInstance: &application.SingleInstanceOptions{UniqueID: "app.rah", OnSecondInstanceLaunch: func(d application.SecondInstanceData) {
 			if slices.Contains(d.Args, "--quit") {
 				app.Quit()
@@ -292,6 +297,7 @@ func window(hidden bool) error {
 
 // serve shows the same pages in an ordinary browser, for development. Only on this computer.
 func serve() error {
+	engine.Rehearsal = true
 	a, err := engine.NewApp(dataDir())
 	if err != nil {
 		return err

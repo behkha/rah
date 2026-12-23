@@ -27,5 +27,9 @@ func main() {
 		engine.LabNames(text)
 		return
 	}
+	if os.Getenv("LAB") == "pass" {
+		engine.LabPass(text)
+		return
+	}
 	engine.LabFind(text, os.Args[1] == "-saver")
 }

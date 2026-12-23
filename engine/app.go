@@ -96,7 +96,7 @@ func CleanUp(dir string) error {
 
 // Run works until ctx ends. resume picks up a connection that was on last time.
 func (a *App) Run(ctx context.Context, resume bool) {
-	if port := a.store.port(); port > 0 {
+	if port := a.store.port(); port > 0 && !Rehearsal {
 		clearSystemProxy(port) // a crash may have left it behind
 	}
 	a.set(func() {

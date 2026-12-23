@@ -12,9 +12,12 @@ import (
 
 	xlog "github.com/xtls/xray-core/common/log"
 	xnet "github.com/xtls/xray-core/common/net"
+	"github.com/xtls/xray-core/common/serial"
 	"github.com/xtls/xray-core/core"
-	"github.com/xtls/xray-core/infra/conf/serial"
+	confserial "github.com/xtls/xray-core/infra/conf/serial"
 	_ "github.com/xtls/xray-core/main/distro/all" // every protocol and transport the links can name
+	"github.com/xtls/xray-core/proxy/trojan"
+	vless "github.com/xtls/xray-core/proxy/vless/outbound"
 )
 
 type dialFunc func(ctx context.Context, network, addr string) (net.Conn, error)
@@ -39,16 +42,55 @@ func caught(err *error) {
 	}
 }
 
-// startCore runs the core with a JSON-shaped config.
-func startCore(cfg obj) (inst *core.Instance, err error) {
+// open says whether the route has no encryption of its own below the proxy protocol. The core refuses such configs for
+// VLESS and Trojan when they lead to a public address. These are the owner's own, so they are built with a local address
+// first, and direct puts the real one in afterwards.
+func (r Route) open() bool {
+	return r.Link.Security == "none" && (r.Link.Protocol == "vless" || r.Link.Protocol == "trojan")
+}
+
+func (r Route) direct(list []*core.OutboundHandlerConfig, tag string) error {
+	if !r.open() {
+		return nil
+	}
+	to := xnet.NewIPOrDomain(xnet.ParseAddress(r.addr()))
+	for _, o := range list {
+		if o.Tag != tag {
+			continue
+		}
+		m, err := o.ProxySettings.GetInstance()
+		if err != nil {
+			return err
+		}
+		switch c := m.(type) {
+		case *vless.Config:
+			c.Vnext.Address = to
+			o.ProxySettings = serial.ToTypedMessage(c)
+		case *trojan.ClientConfig:
+			c.Server.Address = to
+			o.ProxySettings = serial.ToTypedMessage(c)
+		default:
+			return fmt.Errorf("the core changed how it describes %s", r.Link.Protocol)
+		}
+	}
+	return nil
+}
+
+// startCore runs the core with a JSON-shaped config whose outbound "proxy" is the route.
+func startCore(cfg obj, r *Route) (inst *core.Instance, err error) {
 	defer caught(&err)
 	data, err := json.Marshal(cfg)
 	if err != nil {
 		return nil, err
 	}
-	pb, err := serial.LoadJSONConfig(bytes.NewReader(data))
+	pb, err := confserial.LoadJSONConfig(bytes.NewReader(data))
 	if err != nil {
 		return nil, fmt.Errorf("the core refused the config: %w", err)
+	}
+	if r != nil {
+		if err := r.direct(pb.Outbound, "proxy"); err != nil {
+			return nil, err
+		}
 	}
 	inst, err = core.New(pb)
 	if err != nil {
@@ -63,7 +105,7 @@ func startCore(cfg obj) (inst *core.Instance, err error) {
 
 // OpenTunnel starts a core that sends everything through one route, bound to iface.
 func OpenTunnel(r Route, iface string) (*Tunnel, error) {
-	inst, err := startCore(obj{"log": obj{"loglevel": "none"}, "outbounds": r.outbounds("proxy", iface)})
+	inst, err := startCore(obj{"log": obj{"loglevel": "none"}, "outbounds": []obj{r.outbound("proxy", iface)}}, &r)
 	if err != nil {
 		return nil, err
 	}

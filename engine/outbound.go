@@ -20,9 +20,8 @@ type Route struct {
 
 func (r Route) addr() string { return first(r.Addr, r.Link.Address) }
 
-// outbounds builds what the core needs to dial the route, bound to iface (empty: no binding). The first one is the way
-// in; its tag is given.
-func (r Route) outbounds(tag, iface string) []obj {
+// outbound builds what the core needs to dial the route, bound to iface (empty: no binding).
+func (r Route) outbound(tag, iface string) obj {
 	l, addr := r.Link, r.addr()
 	domain := l.domain()
 	sock := obj{}
@@ -31,22 +30,11 @@ func (r Route) outbounds(tag, iface string) []obj {
 	}
 	stream := obj{"network": map[bool]string{true: "raw", false: l.Network}[l.Network == "tcp"], "security": l.Security, "sockopt": sock}
 	out := obj{"tag": tag, "protocol": l.Protocol, "streamSettings": stream}
-
-	// The core refuses VLESS and Trojan without TLS to a public IP. These configs are the owner's own, so the outbound
-	// names a local address and a second one, which does the dialing, puts the real one back.
-	dial, all := addr, []obj{out}
-	if l.Security == "none" && (l.Protocol == "vless" || l.Protocol == "trojan") {
-		dial = "edge.lan"
-		hop := obj{"tag": tag + "-hop", "protocol": "freedom", "settings": obj{"redirect": joinHostPort(addr, first2(r.Setup.Port, l.Port))}, "streamSettings": obj{"sockopt": sock}}
-		all = append(all, hop)
-		sock = obj{"dialerProxy": tag + "-hop"}
-		stream["sockopt"] = sock
+	dial := addr
+	if r.open() {
+		dial = "127.0.0.1" // see direct
 	}
-
-	port := l.Port
-	if r.Setup.Port > 0 {
-		port = r.Setup.Port
-	}
+	port := first2(r.Setup.Port, l.Port)
 	set := obj{"address": dial, "port": port}
 	if r.Setup.Mux > 0 && l.canMux() {
 		set["multiplex"] = obj{"maxInnerConns": r.Setup.Mux, "xudpMaxInnerConns": r.Setup.Mux, "xudpProxyUDP443": "reject"}
@@ -141,7 +129,7 @@ func (r Route) outbounds(tag, iface string) []obj {
 	if f := r.Setup.fragment(); f != nil && l.Security != "none" && !r.Setup.H3 && l.Network != "hysteria" {
 		stream["finalmask"] = obj{"tcp": []obj{{"type": "fragment", "settings": f}}}
 	}
-	return all
+	return out
 }
 
 // extraKeys are the XHTTP settings a link may bring along. The rest is dropped: "downloadSettings", for one, can name

@@ -346,10 +346,24 @@ func (a *App) improve(ctx context.Context, c *conn, picks []Pick) {
 	if now.Config == best.Config {
 		text = "Found a faster way for " + best.Name + "."
 	}
-	if now.M.Down > 0 {
-		text = fmt.Sprintf("%s %.0f Mbit/s, before %.0f.", text, best.M.Down, now.M.Down)
+	a.set(func() { a.note = &Note{Kind: "good", Text: text + gain(now.M, best.M)} })
+}
+
+// gain names what got better by the most.
+func gain(old, new Measure) string {
+	if old.Down <= 0 || old.Up <= 0 || old.Open <= 0 || new.Open <= 0 {
+		return ""
 	}
-	a.set(func() { a.note = &Note{Kind: "good", Text: text} })
+	down, up, open := new.Down/old.Down, new.Up/old.Up, old.Open/new.Open
+	switch best := max(down, up, open); {
+	case best < 1.15:
+		return ""
+	case best == down:
+		return fmt.Sprintf(" %.0f Mbit/s, before %.0f.", new.Down, old.Down)
+	case best == open:
+		return fmt.Sprintf(" Pages open in %.1f s, before %.1f.", new.Open, old.Open)
+	}
+	return fmt.Sprintf(" Uploads %.0f Mbit/s, before %.0f.", new.Up, old.Up)
 }
 
 // ---- the tunnel itself ----
@@ -410,7 +424,16 @@ func (a *App) settle(c *conn, p Pick) {
 	})
 }
 
+// Rehearsal, set by the development server, connects without changing anything on the computer: only the local port works.
+var Rehearsal bool
+
 func (a *App) start(ctx context.Context, c *conn, s *Spec) error {
+	if Rehearsal {
+		s.Whole, s.DNS = false, nil
+		v, err := StartLive(*s)
+		c.live = v
+		return err
+	}
 	if s.Whole {
 		h, err := openHelper()
 		if errors.Is(err, errNoHelper) {

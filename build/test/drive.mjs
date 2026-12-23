@@ -27,7 +27,7 @@ const screen = n => ps(`Add-Type -AssemblyName System.Windows.Forms,System.Drawi
 const state = () => js(`fetch("/api/state").then(r=>r.json())`);
 const until = async (f, secs) => { for (let i = 0; i < secs * 2; i++) { const s = await state(); if (s && f(s)) return s; await sleep(500); } return null; };
 const press = sel => js(`document.querySelector(${JSON.stringify(sel)}).click()`);
-const start = () => ps(`$env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS='--remote-debugging-port=9333'; Start-Process 'C:\\Program Files\\Rah\\Rah.exe'`);
+const start = () => ps(`$env:RAH_DEBUG_PORT='9333'; (New-Object -ComObject Shell.Application).MinimizeAll(); Start-Process 'C:\\Program Files\\Rah\\Rah.exe'`);
 const card = () => ps("(Get-NetAdapter -Name Rah -ErrorAction SilentlyContinue).Status");
 
 try {

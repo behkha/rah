@@ -134,13 +134,12 @@ func StartLive(s Spec) (*Live, error) {
 	if s.Iface != "" {
 		direct["streamSettings"] = obj{"sockopt": obj{"interface": s.Iface}}
 	}
-	outbounds := append([]obj{{"tag": "block", "protocol": "blackhole"}}, r.outbounds("proxy", s.Iface)...)
-	outbounds = append(outbounds, direct, obj{"tag": "dns", "protocol": "dns"})
 	inst, err := startCore(obj{
-		"log": obj{"loglevel": "none"}, "inbounds": inbounds, "outbounds": outbounds,
-		"routing": obj{"domainStrategy": "AsIs", "rules": rules},
-		"dns":     obj{"tag": "names", "servers": servers, "queryStrategy": "UseIPv4"},
-	})
+		"log": obj{"loglevel": "none"}, "inbounds": inbounds,
+		"outbounds": []obj{{"tag": "block", "protocol": "blackhole"}, r.outbound("proxy", s.Iface), direct, {"tag": "dns", "protocol": "dns"}},
+		"routing":   obj{"domainStrategy": "AsIs", "rules": rules},
+		"dns":       obj{"tag": "names", "servers": servers, "queryStrategy": "UseIPv4"},
+	}, &r)
 	if err != nil {
 		return nil, err
 	}
@@ -168,29 +167,24 @@ func (v *Live) Swap(s Spec) (err error) {
 	if err != nil {
 		return err
 	}
-	var built []*core.OutboundHandlerConfig
-	for _, o := range r.outbounds("proxy", s.Iface) {
-		data, err := json.Marshal(o)
-		if err != nil {
-			return err
-		}
-		var d conf.OutboundDetourConfig
-		if err := json.Unmarshal(data, &d); err != nil {
-			return err
-		}
-		c, err := d.Build()
-		if err != nil {
-			return fmt.Errorf("the core refused the config: %w", err)
-		}
-		built = append(built, c)
+	data, err := json.Marshal(r.outbound("proxy", s.Iface))
+	if err != nil {
+		return err
 	}
-	om := v.inst.Outbound
-	om.RemoveHandler(v.inst.Ctx, "proxy")
-	om.RemoveHandler(v.inst.Ctx, "proxy-hop")
-	for i := len(built) - 1; i >= 0; i-- { // the hop before the outbound that uses it
-		if err := core.AddOutboundHandler(v.inst, built[i]); err != nil {
-			return err
-		}
+	var d conf.OutboundDetourConfig
+	if err := json.Unmarshal(data, &d); err != nil {
+		return err
+	}
+	next, err := d.Build()
+	if err != nil {
+		return fmt.Errorf("the core refused the config: %w", err)
+	}
+	if err := r.direct([]*core.OutboundHandlerConfig{next}, "proxy"); err != nil {
+		return err
+	}
+	v.inst.Outbound.RemoveHandler(v.inst.Ctx, "proxy")
+	if err := core.AddOutboundHandler(v.inst, next); err != nil {
+		return err
 	}
 	v.spec.Link, v.spec.Front, v.spec.Addr, v.spec.Setup, v.spec.ECH = s.Link, s.Front, s.Addr, s.Setup, s.ECH
 	return nil
