@@ -13,6 +13,7 @@ import (
 
 	"github.com/Microsoft/go-winio"
 	"golang.org/x/sys/windows"
+	"golang.org/x/sys/windows/registry"
 	"golang.org/x/sys/windows/svc"
 	"golang.org/x/sys/windows/svc/mgr"
 )
@@ -33,6 +34,14 @@ func dialHelper() (net.Conn, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
 	return winio.DialPipeAccess(ctx, helperPipe, pipeRights)
+}
+
+func helperInstalled() bool {
+	k, err := registry.OpenKey(registry.LOCAL_MACHINE, `SYSTEM\CurrentControlSet\Services\`+serviceName, registry.QUERY_VALUE)
+	if err == nil {
+		k.Close()
+	}
+	return err == nil
 }
 
 // RunHelper is the service's main loop. It runs as the system account and answers people signed in at this computer.

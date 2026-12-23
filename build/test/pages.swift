@@ -1,0 +1,69 @@
+// Opens every page of the window in the Mac's own web engine, off screen, and measures it. A browser with another
+// engine does not show the same faults.
+//
+//   RAH_DATA=<folder with a state.json> Rah serve &          (a copy of real results fills the pages)
+//   swiftc -o /tmp/rah-pages build/test/pages.swift && /tmp/rah-pages <folder for pictures> [light]
+//
+// room is what is left between the lowest part and the window's edge: 20, on the first page 0. wide lists parts that
+// stick out at the sides: none.
+import Cocoa
+import WebKit
+
+let measure = """
+const m = document.querySelector('main:not([hidden])'); let low = 0, by = '', wide = [];
+for (const e of m.querySelectorAll('*')) {
+  const r = e.getBoundingClientRect(), box = e.closest('.scroll, #list');
+  if (!r.width || !r.height || box && e !== box) continue;
+  if (r.bottom > low) { low = r.bottom; by = e.id || e.className || e.tagName }
+  if (r.right > innerWidth + .5 || r.left < -.5) wide.push(e.id || e.className);
+}
+return `${m.id}: room ${Math.round(innerHeight - low)} under ${by}, wide [${wide}]`
+"""
+func press(_ q: String) -> String { "document.querySelector('\(q)').click()" }
+func row(_ words: String) -> String { "[...document.querySelectorAll('#sets .row')].find(r => r.textContent.includes('\(words)')).click()" }
+// What to do, then the name of the picture to take, if any.
+let steps: [(String, String?)] = [
+  ("", "home"),
+  (press("#toconfigs"), nil), ("document.querySelectorAll('#list .cf')[1]?.click()", "configs"),
+  (press("#toadd"), "add"), (press("#back"), nil), (press("#back"), nil),
+  (press("#gear"), "settings"),
+  ("[...document.querySelectorAll('#sets .blk')].pop().querySelector('.row').click()", "network"), (press("#back"), nil),
+  (row("DNS"), nil), ("document.querySelectorAll('#dnslist .pick')[5].click()", nil),
+  ("document.querySelector('#dnsown').value = '1.2.3'; " + press("#dnssave"), "dns"),
+]
+
+let out = CommandLine.arguments[1], light = CommandLine.arguments.contains("light")
+let app = NSApplication.shared
+app.setActivationPolicy(.prohibited)
+app.appearance = NSAppearance(named: light ? .aqua : .darkAqua)
+let view = WKWebView(frame: NSRect(x: 0, y: 0, width: 400, height: 620))
+let window = NSWindow(contentRect: view.frame, styleMask: [.borderless], backing: .buffered, defer: false)
+window.appearance = app.appearance
+window.contentView = view
+view.load(URLRequest(url: URL(string: "http://127.0.0.1:8872/")!))
+
+func ask(_ js: String, _ then: @escaping (Any?) -> Void) {
+  view.callAsyncJavaScript(js, arguments: [:], in: nil, in: .page) { r in
+    if case .failure(let e) = r { print("ERROR", (e as NSError).userInfo["WKJavaScriptExceptionMessage"] ?? e, "in:", js.prefix(80)) }
+    then(try? r.get())
+  }
+}
+func step(_ i: Int) {
+  if i == steps.count { exit(0) }
+  ask(steps[i].0) { _ in
+    DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) {
+      guard let name = steps[i].1 else { return step(i + 1) }
+      ask(measure) { said in
+        print(said ?? "")
+        view.takeSnapshot(with: nil) { image, _ in
+          if let t = image?.tiffRepresentation, let png = NSBitmapImageRep(data: t)?.representation(using: .png, properties: [:]) {
+            try? png.write(to: URL(fileURLWithPath: "\(out)/\(name).png"))
+          }
+          step(i + 1)
+        }
+      }
+    }
+  }
+}
+DispatchQueue.main.asyncAfter(deadline: .now() + 6) { step(0) } // the first look at the network
+app.run()

@@ -27,6 +27,10 @@ func main() {
 		engine.LabNames(text)
 		return
 	}
+	if os.Getenv("LAB") == "hosts" {
+		engine.LabHosts(text)
+		return
+	}
 	if os.Getenv("LAB") == "pass" {
 		engine.LabPass(text)
 		return

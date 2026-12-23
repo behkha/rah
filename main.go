@@ -306,11 +306,15 @@ func serve() error {
 		importFile(context.Background(), a)
 		a.Run(context.Background(), false)
 	}()
-	const addr = "127.0.0.1:8872"
+	port := os.Getenv("RAH_PORT") // a second one beside the first
+	if port == "" {
+		port = "8872"
+	}
+	addr := "127.0.0.1:" + port
 	fmt.Println("http://" + addr)
 	h := pages(a, func(string, bool, string) error { return nil }, func() bool { return false })
 	return http.ListenAndServe(addr, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Host != addr && r.Host != "localhost:8872" { // a web page elsewhere that points its own name here
+		if r.Host != addr && r.Host != "localhost:"+port { // a web page elsewhere that points its own name here
 			http.Error(w, "no", http.StatusForbidden)
 			return
 		}

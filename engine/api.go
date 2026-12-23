@@ -21,6 +21,7 @@ type View struct {
 	Phase    string     `json:"phase"`
 	Want     bool       `json:"want"`   // it is meant to be on, and gets there by itself
 	Covers   string     `json:"covers"` // what the running connection covers: whole, browsers
+	Line     string     `json:"line"`   // the kind of line it has: wifi, cable, mobile, or none
 	Network  *NetView   `json:"network"`
 	Now      *NowView   `json:"now"`
 	Find     *Progress  `json:"find"`
@@ -76,6 +77,9 @@ func (a *App) State() View {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	v := View{N: a.version, Version: Version, Phase: a.phase, Want: a.want, Covers: a.covers, Find: a.progress, Note: a.note, Configs: []ConfView{}, Networks: []NetView{}, Subs: []string{}, Other: a.other, OwnDNS: a.ownDNS}
+	if a.haveLine {
+		v.Line = a.line.Kind
+	}
 	n, known := a.store.network(a.id.Key)
 	if a.id.Key != "" {
 		v.Network = &NetView{Key: a.id.Key, Name: first(n.Name, a.id.Name), Color: first(n.Color, a.id.Color), Place: n.Place,
@@ -234,7 +238,19 @@ func (a *App) Do(ctx context.Context, q Ask) (r Answer) {
 		})
 		a.set(func() {})
 	case "forget":
-		a.store.change(func(d *data) { delete(d.Networks, q.Key) })
+		a.mu.Lock()
+		id := a.id
+		if a.find != nil && a.find.key == q.Key {
+			a.find.end()
+			a.progress = nil
+		}
+		a.mu.Unlock()
+		a.store.change(func(d *data) {
+			delete(d.Networks, q.Key)
+			if q.Key == id.Key && q.Key != "" {
+				d.network(id) // the one in use starts afresh
+			}
+		})
 		a.set(func() { a.now = a.standing() })
 	case "removesub":
 		a.store.change(func(d *data) {
@@ -278,21 +294,27 @@ func (a *App) forPhone(ctx context.Context, key string) Answer {
 
 // ---- adding and removing configs ----
 
-func splitSubs(text string) (subs []string, rest string) {
+// splitSubs takes the subscription addresses out of a text. Only https: on the open line anybody between could put in
+// servers of their own.
+func splitSubs(text string) (subs []string, rest string, bad []BadLine) {
 	var keep []string
 	for _, l := range strings.Split(text, "\n") {
-		if t := strings.TrimSpace(l); strings.HasPrefix(t, "https://") || strings.HasPrefix(t, "http://") {
+		switch t := strings.TrimSpace(l); {
+		case strings.HasPrefix(t, "https://"):
 			subs = append(subs, t)
-		} else {
+		case strings.HasPrefix(t, "http://"):
+			host, _, _ := strings.Cut(t[7:], "/")
+			bad = append(bad, BadLine{Name: host, Reason: "a subscription needs an https:// address"})
+		default:
 			keep = append(keep, l)
 		}
 	}
-	return subs, strings.Join(keep, "\n")
+	return subs, strings.Join(keep, "\n"), bad
 }
 
 // check looks at pasted text without storing it.
 func (a *App) check(text string) (r Answer) {
-	subs, rest := splitSubs(text)
+	subs, rest, unsafe := splitSubs(text)
 	links, bad := ParseLinks(rest)
 	have := map[string]bool{}
 	a.store.read(func(d *data) {
@@ -305,14 +327,14 @@ func (a *App) check(text string) (r Answer) {
 			r.Known++
 		}
 	}
-	r.Count, r.Subs, r.Bad = len(links)-r.Known, len(subs), bad
+	r.Count, r.Subs, r.Bad = len(links)-r.Known, len(subs), append(unsafe, bad...)
 	return
 }
 
 // add stores the configs in a text, then loads its subscriptions. One that does not load is kept and tried again later.
 func (a *App) add(ctx context.Context, text string) (r Answer) {
 	r = a.check(text)
-	subs, rest := splitSubs(text)
+	subs, rest, _ := splitSubs(text)
 	links, _ := ParseLinks(rest)
 	err := a.store.change(func(d *data) {
 		for _, l := range links {
@@ -413,7 +435,6 @@ func (s *Store) elsewhere(here string) map[string]bool {
 }
 
 // fetchSub loads a subscription: through the running connection when there is one, else past the filter on the line.
-// Only over https: on the open line anybody between could put in servers of their own.
 func (a *App) fetchSub(ctx context.Context, u string) ([]string, error) {
 	p, err := url.Parse(u)
 	if err != nil || p.Host == "" {
@@ -489,10 +510,10 @@ func (a *App) refreshSubs() {
 	}
 	a.set(func() { a.subsTry = time.Now() })
 	go func() {
-		all := true
+		some := false
 		for _, u := range due {
 			got, err := a.fetchSub(a.root, u)
-			if all = all && err == nil; err == nil {
+			if some = some || err == nil; err == nil {
 				a.store.change(func(d *data) {
 					if slices.Contains(d.Subs, u) {
 						d.SubLinks[u] = got
@@ -500,7 +521,7 @@ func (a *App) refreshSubs() {
 				})
 			}
 		}
-		if all {
+		if some { // one that is gone for good must not have the others loaded again and again
 			a.store.change(func(d *data) { d.SubsAt = time.Now() })
 		}
 		a.reload(a.root)

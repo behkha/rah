@@ -35,6 +35,7 @@ type conn struct {
 	redo   int
 	recent []float64 // seconds the last pages took
 	fails  int
+	again  time.Time // when the route in use last got a second chance
 }
 
 // keep holds the connection to what the person wants, until ctx ends.
@@ -83,6 +84,9 @@ func (a *App) step(ctx context.Context, c *conn) time.Duration {
 		})
 		return idle
 	case !c.up || c.key != key || c.lineNo != lineNo || c.redo != redo:
+		if c.key != key {
+			c.fails = 0
+		}
 		c.key, c.lineNo, c.redo = key, lineNo, redo
 		return a.establish(ctx, c)
 	case offer != nil && offer.key == key && offer.lineNo == lineNo:
@@ -104,8 +108,13 @@ func (a *App) establish(ctx context.Context, c *conn) time.Duration {
 		}
 	}
 	p, ok := a.firstAnswering(ctx, picks[:min(4, len(picks))])
+	if !ok && len(picks) > 0 && a.astray(ctx, c) {
+		return 0
+	}
 	if !ok && pinned == nil && ctx.Err() == nil {
-		p, ok = a.firstFromSearch(ctx)
+		if p, ok = a.firstFromSearch(ctx); !ok && a.astray(ctx, c) {
+			return 0
+		}
 	}
 	if ctx.Err() != nil {
 		return 0
@@ -125,6 +134,29 @@ func (a *App) establish(ctx context.Context, c *conn) time.Duration {
 		a.search(false) // returns at once; does nothing when one runs already
 	}
 	return healthEvery
+}
+
+// astray looks at the line when nothing answers. It is true when no config is to blame, because the line is dead or by
+// now somebody else's, such as another phone's hotspot under the same address. watchLine takes over then.
+func (a *App) astray(ctx context.Context, c *conn) bool {
+	if ctx.Err() != nil {
+		return true // the wish has changed; nothing was wrong
+	}
+	a.mu.Lock()
+	line := a.line
+	a.mu.Unlock()
+	id, reach := line.Look(ctx)
+	switch {
+	case ctx.Err() != nil:
+	case reach != ReachWorld:
+		a.leaveLine(func() { a.known, a.reach = true, reach })
+	case id.Key != c.key:
+		a.leaveLine(func() { a.haveLine, a.known = false, false })
+		ring(a.peek)
+	default:
+		return false
+	}
+	return true
 }
 
 // failed shows why it did not work and tries again later, less and less often.
@@ -263,10 +295,17 @@ func (a *App) health(ctx context.Context, c *conn) time.Duration {
 		return 0
 	}
 	a.mu.Lock()
-	line, now := a.line, a.now
+	now, shown := a.now, a.phase == On
 	due := time.Since(a.rechecks) > recheckPause
 	a.mu.Unlock()
 	if err == nil {
+		if !shown { // switched off and on again before anything was taken down
+			a.set(func() {
+				if a.want {
+					a.phase = On
+				}
+			})
+		}
 		if c.recent = append(c.recent, took.Seconds()); len(c.recent) > 6 {
 			c.recent = c.recent[1:]
 		}
@@ -278,24 +317,21 @@ func (a *App) health(ctx context.Context, c *conn) time.Duration {
 		return healthEvery
 	}
 
-	id, reach := line.Look(ctx)
-	switch {
-	case ctx.Err() != nil:
-		return 0
-	case reach != ReachWorld: // not the config's fault: the line is dead. watchLine sees it come back.
-		a.leaveLine(func() { a.known, a.reach = true, reach })
-		return 0
-	case id.Key != c.key: // somebody else's line under the same address, such as another phone's hotspot
-		a.leaveLine(func() { a.haveLine, a.known = false, false })
-		ring(a.peek)
+	if a.astray(ctx, c) {
 		return 0
 	}
 	if a.mayMove(c.key) && now != nil {
 		n, _ := a.store.network(c.key)
-		others := slices.DeleteFunc(slices.Clone(n.Picks), func(p Pick) bool {
+		next := slices.DeleteFunc(slices.Clone(n.Picks), func(p Pick) bool {
 			return a.has(p.Config) == nil || p.Config == now.Config && p.Addr == now.Addr
 		})
-		if p, ok := a.firstAnswering(ctx, others[:min(5, len(others))]); ok && a.bring(ctx, c, p) == nil {
+		// After sleep only the old connections are dead, so the route in use may try once more on new ones. If that does
+		// not last, it is left.
+		if time.Since(c.again) > 10*time.Minute {
+			c.again = time.Now().Round(0) // by the clock on the wall, which goes on during sleep
+			next = append([]Pick{*now}, next...)
+		}
+		if p, ok := a.firstAnswering(ctx, next[:min(5, len(next))]); ok && a.bring(ctx, c, p) == nil {
 			if now.Config != p.Config {
 				a.set(func() { a.note = &Note{Kind: "good", Text: now.Name + " stopped answering. Now on " + p.Name + "."} })
 			}
@@ -316,7 +352,8 @@ func (a *App) mayMove(key string) bool {
 	return auto && a.has(n.Pinned) == nil
 }
 
-// improve moves a running connection to the winner of a search when that is clearly better than what is in use.
+// improve moves a running connection to the winner of a search when that is clearly better than what is in use, or when
+// what is in use did not pass.
 func (a *App) improve(ctx context.Context, c *conn, picks []Pick) {
 	a.mu.Lock()
 	now := a.now
@@ -325,9 +362,6 @@ func (a *App) improve(ctx context.Context, c *conn, picks []Pick) {
 		return
 	}
 	best, score := picks[0], math.Inf(1)
-	if now.M.Tries > 0 {
-		score = now.M.Score()
-	}
 	for _, p := range picks {
 		if p.same(*now) {
 			score = p.M.Score()
@@ -344,7 +378,7 @@ func (a *App) improve(ctx context.Context, c *conn, picks []Pick) {
 	}
 	text := "Moved to " + best.Name + "."
 	if now.Config == best.Config {
-		text = "Found a faster way for " + best.Name + "."
+		text = "Found a better way for " + best.Name + "."
 	}
 	a.set(func() { a.note = &Note{Kind: "good", Text: text + gain(now.M, best.M)} })
 }
@@ -394,6 +428,7 @@ func (a *App) bring(ctx context.Context, c *conn, p Pick) error {
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
+		a.set(func() { a.phase = Connecting }) // nothing is covered for a moment
 	}
 	c.down()
 	if s.Port = freePort(last); s.Port != last {
@@ -436,9 +471,16 @@ func (a *App) start(ctx context.Context, c *conn, s *Spec) error {
 	}
 	if s.Whole {
 		h, err := openHelper()
-		if errors.Is(err, errNoHelper) {
+		for t := time.Now(); errors.Is(err, errNoHelper) && helperInstalled() && time.Since(t) < 10*time.Second && ctx.Err() == nil; {
+			pause(ctx, 200*time.Millisecond) // it is still starting, with the computer or after a crash
+			h, err = openHelper()
+		}
+		refused := false
+		if errors.Is(err, errNoHelper) || errors.Is(err, errOldHelper) {
 			if err = installOnce(ctx); err == nil {
 				h, err = openHelper()
+			} else {
+				refused = true
 			}
 		}
 		if err == nil {
@@ -449,9 +491,12 @@ func (a *App) start(ctx context.Context, c *conn, s *Spec) error {
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
-		// Without the permission the browsers can still be covered. The window says so.
+		// Without the helper the browsers can still be covered. The window says so. The next connection tries again,
+		// unless it would only ask the same question.
 		s.Whole, s.DNS = false, nil
-		a.set(func() { a.declined = true })
+		if refused {
+			a.set(func() { a.declined = true })
+		}
 	}
 	v, err := StartLive(*s)
 	if err != nil {

@@ -20,10 +20,20 @@ const (
 	megabyte  = 1_000_000
 )
 
-// Not Cloudflare's speed test: it slows down heavy users, which looks like a bad config. Requests take turns between the
-// hosts for the same reason. OVH's file is 12.5 MB.
-var downloadURLs = []string{"https://nbg1-speed.hetzner.com/100MB.bin", "https://proof.ovh.net/files/100Mb.dat",
-	"https://fsn1-speed.hetzner.com/100MB.bin", "https://hel1-speed.hetzner.com/100MB.bin"}
+// source is a large file for speed tests.
+type source struct {
+	url string
+	bad atomic.Int64 // left alone until then, in Unix seconds
+}
+
+// Requests take turns between large content networks, which carry this easily. The test files of Hetzner, OVH and
+// Cloudflare are not here: each refused a server after some searches, and that looks like a bad config.
+var sources = []*source{
+	{url: "https://cachefly.cachefly.net/100mb.test"},
+	{url: "https://dl.google.com/go/go1.21.0.linux-amd64.tar.gz"},                                        // 66 MB
+	{url: "https://cdn.kernel.org/pub/linux/kernel/v6.x/linux-6.6.tar.xz"},                               // 140 MB
+	{url: "https://ftp.mozilla.org/pub/firefox/releases/128.0/linux-x86_64/en-US/firefox-128.0.tar.bz2"}, // 86 MB
+}
 
 var turn atomic.Uint32
 
@@ -56,6 +66,17 @@ func (m Measure) Score() float64 {
 		risk += 4 * float64(m.Stall) / float64(m.Secs)
 	}
 	return (page + send) * risk
+}
+
+// least is the best score a trial can still reach: whatever has not been measured yet counts as perfect.
+func (m Measure) least() float64 {
+	if m.Down == 0 {
+		m.Down = 1e9
+	}
+	if m.Up == 0 {
+		m.Up = 1e9
+	}
+	return m.Score()
 }
 
 // merge folds a later trial of the same route into this one: rates and times are averaged, failures add up.
@@ -94,8 +115,9 @@ func get204(ctx context.Context, c *http.Client) (time.Duration, error) {
 	return time.Since(t0), nil
 }
 
-// open asks for n pages one after another, each on a new connection as a browser would for a new site.
-func open(ctx context.Context, dial dialFunc, n int, timeout time.Duration, m *Measure) {
+// open asks for n pages one after another, each on a new connection as a browser would for a new site. With a bar it
+// stops at the first page that fails or takes so long that the score cannot come in under the bar any more.
+func open(ctx context.Context, dial dialFunc, n int, timeout time.Duration, bar float64, m *Measure) {
 	c := httpClient(dial, true, timeout)
 	var times []float64
 	for range n {
@@ -106,10 +128,16 @@ func open(ctx context.Context, dial dialFunc, n int, timeout time.Duration, m *M
 		d, err := get204(ctx, c)
 		if err != nil {
 			m.Fails++
+			if bar > 0 || 2*m.Fails > n { // too many for a usable route, whatever the rest do
+				return
+			}
 			continue
 		}
 		if m.First == 0 {
 			m.First = d.Seconds()
+			if bar > 0 { // the slowest page counts, so a later one may take this long at most
+				c.Timeout = min(timeout, max(time.Duration((bar-0.2*m.First)/2.5*float64(time.Second)), time.Millisecond))
+			}
 		} else {
 			times = append(times, d.Seconds())
 		}
@@ -174,56 +202,93 @@ func download(ctx context.Context, dial dialFunc, limit int64, dur time.Duration
 	return float64(total.Load()) * 8 / 1e6 / max(took.Seconds(), 0.05)
 }
 
+// fetch asks for size bytes from the next source that is in order. One that fails while another answers over the same
+// route is at fault itself and gets a rest.
 func fetch(ctx context.Context, c *http.Client, from, size int64) io.ReadCloser {
-	first := int(turn.Add(1))
-	for i := range downloadURLs {
-		u := downloadURLs[(first+i)%len(downloadURLs)]
-		req, err := http.NewRequestWithContext(ctx, "GET", u, nil)
-		if err != nil {
-			return nil
-		}
-		req.Header.Set("User-Agent", clientName)
-		req.Header.Set("Range", fmt.Sprintf("bytes=%d-%d", from, from+size-1))
-		res, err := c.Do(req)
-		if err != nil {
+	first, now := int(turn.Add(1)), time.Now().Unix()
+	var failed []*source
+	for _, resting := range []bool{false, true} { // when all are resting, better one of them than none
+		for i := range sources {
+			s := sources[(first+i)%len(sources)]
+			if (s.bad.Load() > now) != resting {
+				continue
+			}
+			if body := s.ask(ctx, c, from, size); body != nil {
+				for _, f := range failed {
+					f.bad.Store(now + 15*60)
+				}
+				return body
+			}
 			if ctx.Err() != nil {
 				return nil
 			}
-			continue
+			failed = append(failed, s)
 		}
-		if res.StatusCode == 200 || res.StatusCode == 206 {
-			return res.Body
-		}
-		res.Body.Close()
 	}
 	return nil
 }
 
+func (s *source) ask(ctx context.Context, c *http.Client, from, size int64) io.ReadCloser {
+	ctx, cancel := context.WithCancel(ctx)
+	req, err := http.NewRequestWithContext(ctx, "GET", s.url, nil)
+	if err != nil {
+		cancel()
+		return nil
+	}
+	req.Header.Set("User-Agent", clientName)
+	req.Header.Set("Range", fmt.Sprintf("bytes=%d-%d", from, from+size-1))
+	slow := time.AfterFunc(4*time.Second, cancel) // for the answer to begin
+	res, err := c.Do(req)
+	if !slow.Stop() || err != nil {
+		if err == nil {
+			res.Body.Close()
+		}
+		cancel()
+		return nil
+	}
+	if res.StatusCode != 200 && res.StatusCode != 206 {
+		res.Body.Close()
+		cancel()
+		return nil
+	}
+	return &endingBody{res.Body, cancel}
+}
+
+// endingBody releases the request's context when the body is closed.
+type endingBody struct {
+	io.ReadCloser
+	cancel context.CancelFunc
+}
+
+func (b *endingBody) Close() error { defer b.cancel(); return b.ReadCloser.Close() }
+
 // upload sends over three connections and counts only what the far end confirmed. It starts small and grows until one
-// batch takes long enough to mean something, so a slow line is not kept busy for minutes.
+// batch takes long enough to mean something, so a slow line is not kept busy for minutes. The last batch is the largest:
+// a small one measures the distance to the far end, not the line.
 func upload(ctx context.Context, dial dialFunc, limit int64, dur time.Duration) float64 {
+	c := httpClient(dial, false, 0)
+	defer c.CloseIdleConnections()
 	rate, size := 0.0, int64(100_000)
-	for sent := int64(0); ; {
-		r, took := send(ctx, dial, size, 12*time.Second)
+	for {
+		r, took := send(ctx, c, size, 12*time.Second)
 		if r > 0 {
 			rate = r
 		}
-		sent += 3 * size
-		if r == 0 || took > dur/2 || sent >= limit {
+		limit -= 3 * size
+		if r == 0 || took > dur/2 || limit/3 < size {
 			return rate
 		}
-		grow := min(max(dur.Seconds()/took.Seconds(), 2), 10)
-		size = min(int64(float64(size)*grow), max((limit-sent)/3, 100_000))
+		grow := min(max(dur.Seconds()/took.Seconds(), 3), 8)
+		size = min(int64(float64(size)*grow), limit/3)
 	}
 }
 
 // send posts three bodies of the given size at once.
-func send(ctx context.Context, dial dialFunc, each int64, timeout time.Duration) (mbps float64, took time.Duration) {
+func send(ctx context.Context, c *http.Client, each int64, timeout time.Duration) (mbps float64, took time.Duration) {
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	data := make([]byte, each)
 	rand.Read(data)
-	c := httpClient(dial, true, 0)
 	var start, done atomic.Int64
 	var wg sync.WaitGroup
 	for range 3 {
@@ -243,6 +308,7 @@ func send(ctx context.Context, dial dialFunc, each int64, timeout time.Duration)
 			if err != nil {
 				return
 			}
+			io.Copy(io.Discard, io.LimitReader(res.Body, 4<<10)) // read to the end, so that the connection can be used again
 			res.Body.Close()
 			if res.StatusCode == 200 {
 				done.Add(each)
@@ -266,7 +332,7 @@ func steady(whole context.Context, dial dialFunc, secs int, m *Measure) {
 		c := httpClient(dial, true, 0)
 		buf := make([]byte, 32<<10)
 		for ctx.Err() == nil {
-			body := fetch(ctx, c, 0, 12*megabyte)
+			body := fetch(ctx, c, 0, 25*megabyte)
 			if body == nil {
 				time.Sleep(200 * time.Millisecond)
 				continue

@@ -188,6 +188,9 @@ func (a *App) watchLine(ctx context.Context) {
 				if a.plain != nil {
 					go a.plain.Close()
 				}
+				if !line.Same(a.line) {
+					a.id, a.now = Identity{}, nil // whose line it is comes out in a moment
+				}
 				a.line, a.haveLine, a.known = line, true, false
 				a.plain, _ = plainWay(line)
 			})

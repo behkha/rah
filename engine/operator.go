@@ -79,7 +79,8 @@ type brand struct{ name, color string }
 // not answer; those two are chosen here.
 var brands = map[int]brand{
 	44244: {"Irancell", "#FFCB05"}, 197207: {"Hamrah-e Aval", "#0095DA"}, 57218: {"RighTel", "#993366"},
-	43754: {"Asiatech", "#F47B20"}, 50810: {"Mobinnet", "#A3C426"}, 58224: {"Mokhaberat", "#2AA7A1"},
+	43754: {"Asiatech", "#F47B20"}, 50810: {"Mobinnet", "#A3C426"}, 47330: {"Mobinnet", "#A3C426"},
+	209596: {"Samantel", "#FC4F00"}, 58224: {"Mokhaberat", "#2AA7A1"},
 	12880: {"Mokhaberat", "#2AA7A1"}, 31549: {"Shatel", "#002A63"}, 16322: {"ParsOnline", "#D64550"},
 	60976: {"ParsOnline", "#D64550"}, 56402: {"HiWeb", "#E0457B"}, 49100: {"Pishgaman", "#5B8DEF"},
 	39501: {"Sabanet", "#7FB069"}, 42337: {"Respina", "#6C8EAD"}, 25184: {"Afranet", "#C98BDB"},
@@ -154,8 +155,8 @@ const (
 )
 
 // Look asks the plain line for its public address, without the local DNS and without any VPN that is on.
-func (l Line) Look(ctx context.Context) (Identity, Reach) {
-	ctx, cancel := context.WithTimeout(ctx, 7*time.Second)
+func (l Line) Look(whole context.Context) (Identity, Reach) {
+	ctx, cancel := context.WithTimeout(whole, 7*time.Second)
 	defer cancel()
 	type answer struct{ ip, loc string }
 	found := make(chan answer, 2*len(knownEdges))
@@ -208,7 +209,7 @@ collect:
 		return identify(best.ip, best.loc), ReachWorld
 	}
 	// Large Iranian resolvers, by address. They answer when only the country's own network is up.
-	lctx, stop := context.WithTimeout(context.WithoutCancel(ctx), 4*time.Second)
+	lctx, stop := context.WithTimeout(whole, 4*time.Second)
 	defer stop()
 	local := make(chan bool, 3)
 	for _, a := range []string{"217.218.155.155:53", "217.218.127.127:53", "5.200.200.200:53"} {

@@ -30,7 +30,10 @@ type reply struct {
 	Version string `json:"version,omitempty"`
 }
 
-var errNoHelper = errors.New("the helper is not installed")
+var (
+	errNoHelper  = errors.New("the helper does not answer")
+	errOldHelper = errors.New("the helper is an older copy")
+)
 
 // ErrDeclined means the person said no to the system's permission question.
 var ErrDeclined = errors.New("permission was not given")
@@ -138,7 +141,7 @@ func openHelper() (*helperLink, error) {
 	}
 	if r.Version != helperVersion {
 		c.Close()
-		return nil, errNoHelper // an older copy: install this one over it
+		return nil, errOldHelper // this one is installed over it
 	}
 	return h, nil
 }

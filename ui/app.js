@@ -39,21 +39,24 @@ const lineName = { wifi: "this Wi-Fi", cable: "this cable", mobile: "this phone"
 
 // ---- home ----
 function home() {
-  const n = S.network, f = $("field"), none = !S.configs.length;
+  const n = S.network, kind = S.line || n?.kind, f = $("field"), none = !S.configs.length;
   paint(document.body, n?.color ?? "#888888");
   const again = S.phase === "off" && S.want; // it did not work and will be tried again
-  const state = none && S.phase === "off" ? "empty" : again ? "again" : S.phase;
-  f.className = "field" + ({ on: " on", connecting: " try", noline: " down", local: " down" }[state] ?? "");
-  use("kind", n?.kind ?? "wifi");
-  text("place", n?.place || (n && !n.known && !none ? "First time here" : { wifi: "Wi-Fi", cable: "Cable", mobile: "Phone" }[n?.kind] ?? ""));
-  const name = n?.name ?? (S.phase === "noline" ? "No network" : "…");
+  const ending = S.phase === "on" && !S.want;
+  const state = none && S.phase === "off" ? "empty" : again ? "again" : ending ? "ending" : S.phase;
+  f.className = "field" + ({ on: " on", connecting: " try", ending: " try", noline: " down", local: " down" }[state] ?? "");
+  use("kind", kind || "wifi");
+  const dead = S.phase === "noline" || S.phase === "local"; // whose line it is cannot be found out then
+  text("place", !S.line && dead ? "" : n?.place || (n && !n.known && !none ? "First time here" : { wifi: "Wi-Fi", cable: "Cable", mobile: "Phone" }[kind] ?? ""));
+  const name = !S.line && dead ? "No network" : n?.name ?? (dead ? "New network" : "…");
   text("name", name);
   $("name").classList.toggle("long", name.length > 11);
-  const line = lineName[n?.kind] ?? "this line";
+  const line = lineName[kind] ?? "this line";
   const [ic, words, label, mic, cmd] = {
     on: ["ok", "Connected", "Disconnect", "pow", "disconnect"],
     connecting: ["dots", n?.known ? "Connecting" : "Trying your configs", "Stop", "off", "disconnect"],
-    noline: ["warn", n ? `No internet on ${line}` : "This computer is offline", "Try again", "again", "connect"],
+    ending: ["dots", "Disconnecting", "Connect", "pow", "connect"],
+    noline: ["warn", S.line ? `No internet on ${line}` : "This computer is offline", "Try again", "again", "connect"],
     local: ["warn", "Only sites inside Iran answer", "Try again", "again", "connect"],
     empty: ["dots", "No configs yet", "Add configs", "plus", "add"],
     again: ["warn", "Not connected yet", "Stop trying", "off", "disconnect"],
@@ -230,7 +233,7 @@ $("dnssave").onclick = async () => {
 const palette = ["#F47B20", "#FFCB05", "#0095DA", "#993366", "#A3C426", "#2AA7A1", "#D64550", "#5B8DEF", "#8C7AE6", "#6C8EAD"];
 function swatches(cur) {
   const all = palette.some(c => c.toLowerCase() === cur.toLowerCase()) ? palette : [cur, ...palette];
-  $("colors").replaceChildren($("colors").querySelector("legend"), ...all.map((c, i) => { const r = el("input"); r.type = "radio"; r.name = "color"; r.value = c; r.checked = c.toLowerCase() === cur.toLowerCase(); r.ariaLabel = `Colour ${i + 1}`; r.style.setProperty("--c", c); return r; }));
+  $("colors").replaceChildren(...all.map((c, i) => { const r = el("input"); r.type = "radio"; r.name = "color"; r.value = c; r.checked = c.toLowerCase() === cur.toLowerCase(); r.ariaLabel = `Colour ${i + 1}`; r.style.setProperty("--c", c); return r; }));
 }
 $("nsave").onclick = async () => { await act("network", { key: netKey, name: $("nname").value, place: $("nplace").value, color: document.querySelector("#colors input:checked")?.value }); goBack(); };
 $("nforget").onclick = async () => { await act("forget", { key: netKey }); goBack(); };

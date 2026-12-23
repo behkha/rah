@@ -25,6 +25,8 @@ const (
 
 func dialHelper() (net.Conn, error) { return net.DialTimeout("unix", helperSock, 2*time.Second) }
 
+func helperInstalled() bool { _, err := os.Stat(helperPlist); return err == nil }
+
 // RunHelper is the helper's main loop. It runs as root and serves only the person it was installed for.
 func RunHelper(args []string) error {
 	if os.Geteuid() != 0 || len(args) != 1 {

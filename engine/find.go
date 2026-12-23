@@ -12,6 +12,7 @@ type finding struct {
 	cancel context.CancelFunc
 	key    string // the network and line it runs on
 	lineNo int
+	again  bool          // only the best known routes, once more
 	got    chan struct{} // closed when a first route is known
 	first  Pick
 	once   sync.Once
@@ -38,7 +39,7 @@ type offer struct {
 }
 
 // Phone lines are usually paid by volume.
-var byVolume = map[string]bool{"as44244": true, "as197207": true, "as57218": true}
+var byVolume = map[string]bool{"as44244": true, "as197207": true, "as57218": true, "as209596": true}
 
 // Find starts a full search for the person.
 func (a *App) Find() {
@@ -72,7 +73,7 @@ func (a *App) search(again bool) *finding {
 		return nil
 	}
 	ctx, cancel := context.WithCancel(a.root)
-	f := &finding{cancel: cancel, key: a.id.Key, lineNo: a.lineNo, got: make(chan struct{}), done: make(chan struct{})}
+	f := &finding{cancel: cancel, key: a.id.Key, lineNo: a.lineNo, again: again, got: make(chan struct{}), done: make(chan struct{})}
 	a.find = f
 	configs := a.configs
 	n, _ := a.store.network(f.key)
@@ -92,21 +93,24 @@ func (a *App) search(again bool) *finding {
 			}
 		}
 	}
-	go a.runSearch(ctx, f, s, n, again)
+	go a.runSearch(ctx, f, s, n)
 	return f
 }
 
-func (a *App) runSearch(ctx context.Context, f *finding, s *search, n Network, again bool) {
+func (a *App) runSearch(ctx context.Context, f *finding, s *search, n Network) {
+	offered := false
 	defer func() {
 		f.cancel()
 		a.set(func() { a.find, a.progress = nil, nil; a.now = a.standing() })
 		close(f.done)
-		ring(a.wake) // keep looks at the offer; it is not interrupted for it
+		if offered { // else keep, which may be pausing after a failure, would start the next search at once
+			ring(a.wake)
+		}
 	}()
 	var picks []Pick
 	var dead []string
 	var err error
-	if again && len(n.Picks) > 0 {
+	if f.again && len(n.Picks) > 0 {
 		picks = s.again(ctx, n.Picks[:min(4, len(n.Picks))])
 	}
 	partly := len(picks) > 0
@@ -140,6 +144,7 @@ func (a *App) runSearch(ctx context.Context, f *finding, s *search, n Network, a
 		n.Picks, n.Dead, n.Checked = picks, dead, time.Now()
 	})
 	a.set(func() { a.offer = &offer{f.key, f.lineNo, picks} })
+	offered = true
 }
 
 // firstFromSearch returns the first route a full search lets a page through on. The search goes on.
@@ -148,6 +153,9 @@ func (a *App) firstFromSearch(ctx context.Context) (Pick, bool) {
 		f := a.search(false)
 		if f == nil {
 			return Pick{}, false
+		}
+		if f.again { // it has nothing new to find
+			f.end()
 		}
 		if !f.over() {
 			select {

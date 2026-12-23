@@ -37,6 +37,20 @@ jobs:
           [ -f "$MK" ] || choco install nsis -y --no-progress
           "$MK" //V2 build/rah.nsi
           ls -la dist/Rah-Setup.exe
+      - name: Ask Windows' own virus scanner about it
+        continue-on-error: true # only looks for now
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force try | Out-Null
+          $mp = Get-ChildItem "$env:ProgramData\Microsoft\Windows Defender\Platform\*\MpCmdRun.exe" -ErrorAction SilentlyContinue | Select-Object -Last 1
+          $mp = if ($mp) { $mp.FullName } else { "$env:ProgramFiles\Windows Defender\MpCmdRun.exe" }
+          Start-Service WinDefend -ErrorAction SilentlyContinue
+          & $mp -SignatureUpdate | Select-Object -Last 2
+          $all = foreach ($f in "dist\Rah-Setup.exe", "dist\windows\Rah.exe") {
+            "== $f"; & $mp -Scan -ScanType 3 -File (Resolve-Path $f) -DisableRemediation; "exit $LASTEXITCODE (0 clean, 2 found something or could not scan)"
+          }
+          $all | Tee-Object try\virus-scan.txt
+          Get-MpComputerStatus | Select-Object AMServiceEnabled, AntivirusSignatureVersion, AntivirusSignatureLastUpdated | Tee-Object -Append try\virus-scan.txt
       - name: Install and try it like a person would
         run: |
           mkdir -p try && T=$(cygpath -w "$PWD/try")

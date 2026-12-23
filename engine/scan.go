@@ -72,7 +72,7 @@ func pingEdge(ctx context.Context, line Line, addr string, port int, secure bool
 		if ctx.Err() != nil {
 			return r, false
 		}
-		cctx, cancel := context.WithTimeout(ctx, 2*time.Second)
+		cctx, cancel := context.WithTimeout(ctx, 1500*time.Millisecond)
 		t0 := time.Now()
 		c, err := line.Dial(cctx, "tcp", net.JoinHostPort(addr, strconv.Itoa(port)))
 		if err == nil {
