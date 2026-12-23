@@ -17,7 +17,8 @@ body { margin: 0; background: var(--g); color: var(--k); overflow: hidden; displ
 button, input, textarea { font: inherit; color: inherit; }
 button { border: 0; background: none; padding: 0; text-align: start; }
 button:disabled { opacity: .45; }
-:focus-visible { outline: 2px solid currentColor; outline-offset: 2px; }
+:focus-visible { outline: none; }
+.keys :focus-visible { outline: 2px solid currentColor; outline-offset: 2px; } /* once the keyboard is used */
 [hidden] { display: none !important; }
 .ic { width: 17px; height: 17px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; flex: none; }
 ::selection { background: color-mix(in oklab, var(--c) 40%, transparent); }

@@ -259,6 +259,7 @@ async function refresh() {
 setInterval(refresh, 500);
 document.addEventListener("visibilitychange", refresh);
 refresh();
-// The web view gives the first button the keyboard when the window opens. Nobody asked for it yet.
-addEventListener("load", () => document.activeElement?.blur());
+// The web view hands the first button the keyboard when the window opens. The outline waits until keys are used.
+addEventListener("keydown", () => document.documentElement.classList.add("keys"), true);
+addEventListener("pointerdown", () => document.documentElement.classList.remove("keys"), true);
 }

@@ -24,7 +24,9 @@ jobs:
           mkdir -p dist/windows
           curl -sSfL -o wintun.zip https://www.wintun.net/builds/wintun-0.14.1.zip
           echo "07c256185d6ee3652e09fa55c0b673e2624b565e02c4b9091c79ca7d2f24ef51  wintun.zip" | sha256sum -c
-          unzip -q wintun.zip && cp wintun/bin/amd64/wintun.dll dist/windows/ && cp wintun/LICENSE.txt dist/windows/wintun-license.txt
+          7z x -y wintun.zip > /dev/null
+          cp wintun/bin/amd64/wintun.dll dist/windows/
+          cp wintun/LICENSE.txt dist/windows/wintun-license.txt
           go vet . ./engine
           go build -tags production -trimpath -ldflags="-s -w -H windowsgui" -o dist/windows/Rah.exe .
           go build -tags lab -o farend.exe ./cmd/farend
@@ -33,7 +35,8 @@ jobs:
         run: |
           MK="/c/Program Files (x86)/NSIS/makensis.exe"
           [ -f "$MK" ] || choco install nsis -y --no-progress
-          "$MK" //V2 build/rah.nsi && ls -la dist/Rah-Setup.exe
+          "$MK" //V2 build/rah.nsi
+          ls -la dist/Rah-Setup.exe
       - name: Install and try it like a person would
         run: |
           mkdir -p try && T=$(cygpath -w "$PWD/try")
