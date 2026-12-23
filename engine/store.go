@@ -2,8 +2,10 @@ package engine
 
 import (
 	"encoding/json"
+	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"sync"
 	"time"
 )
@@ -35,6 +37,7 @@ type data struct {
 	Subs       []string            `json:"subs,omitempty"`
 	SubLinks   map[string][]string `json:"subLinks,omitempty"`
 	SubsAt     time.Time           `json:"subsAt"`
+	Hidden     []string            `json:"hidden,omitempty"` // subscription links the person removed
 	Networks   map[string]*Network `json:"networks"`
 	LastKey    string              `json:"lastKey,omitempty"`
 	Resolved   map[string]string   `json:"resolved,omitempty"` // server name -> last address that worked
@@ -50,6 +53,7 @@ type data struct {
 type Store struct {
 	mu   sync.Mutex
 	path string
+	last string // what the file holds
 	d    data
 }
 
@@ -59,15 +63,18 @@ func OpenStore(dir string) (*Store, error) {
 		return nil, err
 	}
 	s := &Store{path: filepath.Join(dir, "state.json"), d: data{IranDirect: true}}
-	b, err := os.ReadFile(s.path)
-	if err == nil {
-		if err := json.Unmarshal(b, &s.d); err != nil {
-			// A damaged file must not lock the person out: keep it aside and start clean.
-			os.Rename(s.path, s.path+".damaged")
-			s.d = data{IranDirect: true}
+	for _, p := range []string{s.path, s.path + ".bak"} { // the copy before the last, should a power cut have spoilt the file
+		b, err := os.ReadFile(p)
+		if err != nil && !os.IsNotExist(err) {
+			return nil, err
 		}
-	} else if !os.IsNotExist(err) {
-		return nil, err
+		d := data{IranDirect: true}
+		if err == nil && json.Unmarshal(b, &d) == nil {
+			s.d = d
+			break
+		} else if err == nil && p == s.path {
+			os.Rename(p, p+".damaged")
+		}
 	}
 	if s.d.Networks == nil {
 		s.d.Networks = map[string]*Network{}
@@ -81,20 +88,56 @@ func OpenStore(dir string) (*Store, error) {
 	return s, nil
 }
 
-// change edits the data and writes it to disk.
+// change edits the data and writes it to disk, so that at every moment one complete file exists.
 func (s *Store) change(f func(*data)) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	f(&s.d)
 	b, err := json.MarshalIndent(&s.d, "", " ")
-	if err != nil {
+	if err != nil || string(b) == s.last {
 		return err
 	}
 	tmp := s.path + ".tmp"
-	if err := os.WriteFile(tmp, b, 0o600); err != nil {
+	w, err := os.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o600)
+	if err != nil {
 		return err
 	}
-	return os.Rename(tmp, s.path)
+	_, err = w.Write(b)
+	if e := w.Sync(); err == nil {
+		err = e
+	}
+	if e := w.Close(); err == nil {
+		err = e
+	}
+	if err != nil {
+		return err
+	}
+	os.Remove(s.path + ".bak")
+	os.Rename(s.path, s.path+".bak")
+	if err := os.Rename(tmp, s.path); err != nil {
+		return err
+	}
+	s.last = string(b)
+	return nil
+}
+
+func (s *Store) port() (p int) { s.read(func(d *data) { p = d.Port }); return }
+
+func (s *Store) resolved() map[string]string {
+	out := map[string]string{}
+	s.read(func(d *data) { maps.Copy(out, d.Resolved) })
+	return out
+}
+
+// network returns what is kept about an operator, making room for a new one.
+func (d *data) network(id Identity) *Network {
+	n := d.Networks[id.Key]
+	if n == nil {
+		n = &Network{Key: id.Key, Name: id.Name, Color: id.Color}
+		d.Networks[id.Key] = n
+	}
+	d.LastKey = id.Key
+	return n
 }
 
 func (s *Store) read(f func(*data)) {
@@ -109,7 +152,11 @@ func (s *Store) configs() []*Link {
 	s.read(func(d *data) {
 		raw = append(raw, d.Links...)
 		for _, u := range d.Subs {
-			raw = append(raw, d.SubLinks[u]...)
+			for _, l := range d.SubLinks[u] {
+				if !slices.Contains(d.Hidden, l) {
+					raw = append(raw, l)
+				}
+			}
 		}
 	})
 	var out []*Link

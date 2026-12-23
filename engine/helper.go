@@ -2,6 +2,7 @@ package engine
 
 import (
 	"bufio"
+	"context"
 	"encoding/json"
 	"errors"
 	"net"
@@ -16,7 +17,9 @@ const Version = "1.0.0"
 const helperVersion = "3"
 
 // The helper is this same program, running with the rights to carry the whole computer's traffic. It listens on a
-// local channel that only the person who installed it can open, and knows four commands.
+// local channel that only people signed in at this computer can open (on the Mac only the one who installed it), and
+// knows four commands. Another program of the same person could still ask for a tunnel of its own while none is up; it
+// could as well change the app's stored configs, so that line is not defended here.
 type request struct {
 	Cmd  string `json:"cmd"` // hello, start, swap, stop
 	Spec *Spec  `json:"spec,omitempty"`
@@ -65,16 +68,20 @@ func serveHelper(l net.Listener) error {
 					live, owner = nil, nil
 				}
 			}()
-			in, out := json.NewDecoder(bufio.NewReader(c)), json.NewEncoder(c)
-			for {
+			in, out := bufio.NewScanner(c), json.NewEncoder(c)
+			in.Buffer(nil, 256<<10) // one request per line, and no program can fill the memory with one
+			for in.Scan() {
 				var q request
-				if in.Decode(&q) != nil {
+				if json.Unmarshal(in.Bytes(), &q) != nil {
 					return
 				}
 				var err error
 				mu.Lock()
 				switch {
 				case q.Cmd == "hello":
+				case live != nil && owner != c:
+					// A running tunnel belongs to the window that started it. Nothing else may move or stop it.
+					err = errors.New("another copy of Rah is connected")
 				case q.Cmd == "start" && q.Spec != nil:
 					if live != nil {
 						live.Stop()
@@ -124,7 +131,7 @@ func openHelper() (*helperLink, error) {
 		return nil, errNoHelper
 	}
 	h := &helperLink{c: c, in: json.NewDecoder(bufio.NewReader(c)), out: json.NewEncoder(c)}
-	r, err := h.ask(request{Cmd: "hello"}, 5*time.Second)
+	r, err := h.ask(context.Background(), request{Cmd: "hello"}, 5*time.Second)
 	if err != nil {
 		c.Close()
 		return nil, err
@@ -136,9 +143,11 @@ func openHelper() (*helperLink, error) {
 	return h, nil
 }
 
-func (h *helperLink) ask(q request, limit time.Duration) (r reply, err error) {
+// ask sends one request. When ctx ends first the channel is closed, and the helper takes the tunnel down.
+func (h *helperLink) ask(ctx context.Context, q request, limit time.Duration) (r reply, err error) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
+	defer context.AfterFunc(ctx, func() { h.c.Close() })()
 	h.c.SetDeadline(time.Now().Add(limit))
 	if err = h.out.Encode(q); err != nil {
 		return

@@ -2,6 +2,8 @@ package engine
 
 import (
 	"encoding/json"
+	"net/url"
+	"strconv"
 	"strings"
 )
 
@@ -134,7 +136,7 @@ func (r Route) outbounds(tag, iface string) []obj {
 		stream["tlsSettings"] = t
 	case "reality":
 		stream["realitySettings"] = obj{"serverName": l.serverName(), "fingerprint": fp, "publicKey": l.publicKey,
-			"shortId": l.shortID, "spiderX": first(l.spiderX, "/"), "mldsa65Verify": l.mldsa}
+			"shortId": l.shortID, "spiderX": l.spider(), "mldsa65Verify": l.mldsa}
 	}
 	if f := r.Setup.fragment(); f != nil && l.Security != "none" && !r.Setup.H3 && l.Network != "hysteria" {
 		stream["finalmask"] = obj{"tcp": []obj{{"type": "fragment", "settings": f}}}
@@ -150,16 +152,55 @@ var extraKeys = map[string]bool{"xPaddingBytes": true, "xPaddingObfsMode": true,
 	"uplinkDataKey": true, "uplinkChunkSize": true, "noGRPCHeader": true, "noSSEHeader": true, "scMaxEachPostBytes": true,
 	"scMinPostsIntervalMs": true, "scMaxBufferedPosts": true, "scStreamUpServerSecs": true, "xmux": true, "headers": true}
 
+// sane refuses sizes no server needs. The core takes them at their word: a session ID two billion letters long keeps it
+// busy for ever, a padding as large fills the memory.
+func sane(key string, v any) bool {
+	most := map[string]int{"sessionIDLength": 64, "xPaddingBytes": 65536, "uplinkChunkSize": 1 << 20}[key]
+	if most == 0 {
+		most = 64 << 20
+	}
+	switch x := v.(type) {
+	case float64:
+		return x >= -1 && x <= float64(most)
+	case string:
+		for _, p := range strings.Split(x, "-") {
+			if n, err := strconv.Atoi(p); err == nil && n > most {
+				return false
+			} else if err != nil && len(p) > 0 && len(p) == len(strings.Trim(p, "+0123456789"))-len(p) {
+				return false
+			}
+		}
+		return len(x) <= 4096
+	case map[string]any:
+		if len(x) > 32 {
+			return false
+		}
+		for k, y := range x {
+			if !sane(k, y) {
+				return false
+			}
+		}
+	}
+	return true
+}
+
 func (l *Link) safeExtra() obj {
 	in, out := obj{}, obj{}
 	if len(l.extra) > 0 && json.Unmarshal(l.extra, &in) == nil {
 		for k, v := range in {
-			if extraKeys[k] {
+			if extraKeys[k] && sane(k, v) {
 				out[k] = v
 			}
 		}
 	}
 	return out
+}
+
+func (l *Link) spider() string {
+	if u, err := url.Parse(l.spiderX); err != nil || !strings.HasPrefix(u.Path, "/") {
+		return "/"
+	}
+	return l.spiderX
 }
 
 func first2(a, b int) int {

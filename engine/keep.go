@@ -1,0 +1,562 @@
+package engine
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"math"
+	"net"
+	"net/http"
+	"net/url"
+	"slices"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+)
+
+const (
+	freshFor     = 3 * 24 * time.Hour // results older than this are renewed after connecting
+	healthEvery  = 15 * time.Second
+	recheckPause = 20 * time.Minute
+	idle         = time.Hour
+)
+
+// conn is the running connection. Only keep touches it.
+type conn struct {
+	up     bool
+	spec   Spec
+	live   *Live       // running in this program, for browsers only
+	helper *helperLink // or in the helper, for the whole computer
+	undo   func()
+
+	key    string // the network, line and wishes it was made for
+	lineNo int
+	redo   int
+	recent []float64 // seconds the last pages took
+	fails  int
+}
+
+// keep holds the connection to what the person wants, until ctx ends.
+func (a *App) keep(ctx context.Context) {
+	c := &conn{}
+	defer close(a.gone)
+	defer c.down()
+	for {
+		step, halt := context.WithCancel(ctx)
+		a.mu.Lock()
+		a.halt = halt
+		a.mu.Unlock()
+		wait := a.step(step, c)
+		halt()
+		select {
+		case <-ctx.Done():
+			return
+		case <-a.wake:
+		case <-time.After(wait):
+		}
+	}
+}
+
+// step compares the wishes with the state of things, does the next thing and says when to look again. It gives up as
+// soon as ctx ends.
+func (a *App) step(ctx context.Context, c *conn) time.Duration {
+	a.mu.Lock()
+	want, known, usable := a.want, a.known, a.haveLine && a.reach == ReachWorld
+	key, lineNo, redo, count := a.id.Key, a.lineNo, a.redo, len(a.configs)
+	offer := a.offer
+	a.offer = nil
+	a.mu.Unlock()
+	switch {
+	case want && !known:
+		return idle // the look at the new line ends with a nudge
+	case !want || !usable:
+		c.down()
+		c.fails = 0
+		a.set(func() { a.covers = ""; a.phase = a.rest(); a.now = a.standing() })
+		return idle
+	case count == 0:
+		c.down()
+		a.set(func() {
+			a.want, a.phase = false, Off
+			a.note = &Note{Kind: "warn", Text: "There are no configs yet.", Label: "Add configs", Do: "add"}
+		})
+		return idle
+	case !c.up || c.key != key || c.lineNo != lineNo || c.redo != redo:
+		c.key, c.lineNo, c.redo = key, lineNo, redo
+		return a.establish(ctx, c)
+	case offer != nil && offer.key == key && offer.lineNo == lineNo:
+		a.improve(ctx, c, offer.picks)
+		return healthEvery
+	}
+	return a.health(ctx, c)
+}
+
+// establish gets the computer connected on c's network, by what is remembered or by a search.
+func (a *App) establish(ctx context.Context, c *conn) time.Duration {
+	a.set(func() { a.phase = Connecting })
+	n, _ := a.store.network(c.key)
+	picks := slices.DeleteFunc(slices.Clone(n.Picks), func(p Pick) bool { return a.has(p.Config) == nil })
+	pinned := a.has(n.Pinned)
+	if pinned != nil {
+		if picks = slices.DeleteFunc(picks, func(p Pick) bool { return p.Config != pinned.Key }); len(picks) == 0 {
+			picks = guesses(pinned, n.Picks)
+		}
+	}
+	p, ok := a.firstAnswering(ctx, picks[:min(4, len(picks))])
+	if !ok && pinned == nil && ctx.Err() == nil {
+		p, ok = a.firstFromSearch(ctx)
+	}
+	if ctx.Err() != nil {
+		return 0
+	}
+	if !ok {
+		c.down()
+		if pinned != nil {
+			return a.failed(ctx, c, &Note{Kind: "warn", Text: pinned.Name + " doesn’t get through here.", Label: "Use the best one", Do: "best"})
+		}
+		return a.failed(ctx, c, a.explain(ctx))
+	}
+	if err := a.bring(ctx, c, p); err != nil {
+		c.down()
+		return a.failed(ctx, c, &Note{Kind: "warn", Text: capital(err.Error()) + ".", Label: "Try again", Do: "retry"})
+	}
+	if pinned == nil && time.Since(n.Checked) > freshFor {
+		a.search(false) // returns at once; does nothing when one runs already
+	}
+	return healthEvery
+}
+
+// failed shows why it did not work and tries again later, less and less often.
+func (a *App) failed(ctx context.Context, c *conn, n *Note) time.Duration {
+	if ctx.Err() != nil {
+		return 0
+	}
+	c.fails++
+	a.set(func() { a.phase, a.covers, a.note = Off, "", n; a.now = a.standing() })
+	return min(30*time.Second<<min(c.fails-1, 5), 10*time.Minute)
+}
+
+// guesses are untested routes for a config, likeliest first.
+func guesses(c *Config, picks []Pick) (out []Pick) {
+	addrs := slices.Clone(c.Addrs)
+	if c.Front {
+		for _, p := range picks {
+			if isCloudflare(p.Addr) {
+				addrs = append([]string{p.Addr}, addrs...)
+				break
+			}
+		}
+		addrs = append(addrs, knownEdges[0])
+	}
+	doors := c.Link.doors(c.Front, false)
+	for _, addr := range addrs[:min(2, len(addrs))] {
+		for _, d := range doors[:min(2, len(doors))] {
+			out = append(out, Pick{Config: c.Key, Name: c.Name, Addr: addr, Setup: d})
+		}
+	}
+	return
+}
+
+// route turns a remembered pick into something to dial, with the domain's current key when the setup hides the name.
+func (a *App) route(ctx context.Context, p Pick) (Route, bool) {
+	a.mu.Lock()
+	c, plain := a.config(p.Config), a.plain
+	a.mu.Unlock()
+	if c == nil {
+		return Route{}, false
+	}
+	r := Route{Link: c.Link, Front: c.Front, Addr: p.Addr, Setup: p.Setup}
+	if p.Setup.Name == NameECH && plain != nil {
+		r.ECH = echKey(ctx, plain.Dial, c.Link.domain())
+	}
+	return r, true
+}
+
+// firstAnswering knocks on several routes at once and takes the best-ranked one that answers soon.
+func (a *App) firstAnswering(ctx context.Context, picks []Pick) (Pick, bool) {
+	a.mu.Lock()
+	iface := a.line.Iface
+	a.mu.Unlock()
+	answers := make(chan int, len(picks))
+	for i, p := range picks {
+		go func() {
+			if r, ok := a.route(ctx, p); ok && knockOnce(ctx, r, iface) {
+				answers <- i
+			} else {
+				answers <- -1
+			}
+		}()
+	}
+	best := -1
+	var grace <-chan time.Time
+	for range picks {
+		select {
+		case i := <-answers:
+			if i >= 0 && (best < 0 || i < best) {
+				best = i
+			}
+			if best == 0 {
+				return picks[0], true
+			}
+			if best > 0 && grace == nil {
+				grace = time.After(700 * time.Millisecond)
+			}
+		case <-grace:
+			return picks[best], true
+		case <-ctx.Done():
+			return Pick{}, false
+		}
+	}
+	if best < 0 {
+		return Pick{}, false
+	}
+	return picks[best], true
+}
+
+func knockOnce(ctx context.Context, r Route, iface string) bool {
+	t, err := OpenTunnel(r, iface)
+	if err != nil {
+		return false
+	}
+	defer t.Close()
+	ctx, cancel := context.WithTimeout(ctx, 7*time.Second)
+	defer cancel()
+	_, err = get204(ctx, httpClient(t.Dial, true, 6*time.Second))
+	return err == nil
+}
+
+// explain finds out why nothing gets through, in words a person can use.
+func (a *App) explain(ctx context.Context) *Note {
+	a.mu.Lock()
+	plain, configs, name := a.plain, a.configs, a.id.Name
+	a.mu.Unlock()
+	seen, down := map[string]bool{}, 0
+	for _, c := range configs {
+		d := c.Link.domain()
+		if !c.Front || plain == nil || seen[d] || len(seen) >= 4 {
+			continue
+		}
+		seen[d] = true
+		switch siteState(ctx, plain.Dial, knownEdges[0], d) {
+		case "blocked":
+			return &Note{Kind: "warn", Text: "Cloudflare has shut the domain " + d + ". Its configs need a new domain."}
+		case "down":
+			down++
+		}
+	}
+	if down > 0 {
+		return &Note{Kind: "warn", Text: "Your server doesn’t answer. The line itself is fine.", Label: "Try again", Do: "retry"}
+	}
+	return &Note{Kind: "warn", Text: "None of your configs gets through on " + name + ".", Label: "Try again", Do: "retry"}
+}
+
+// health asks for a page through the running connection. When that stops working it moves to the next good route; when
+// it gets much slower than it was, the best routes are tested again beside it.
+func (a *App) health(ctx context.Context, c *conn) time.Duration {
+	took, err := c.page(ctx, 7*time.Second)
+	for i := 0; err != nil && i < 2 && ctx.Err() == nil; i++ {
+		pause(ctx, time.Second)
+		took, err = c.page(ctx, 5*time.Second)
+	}
+	if ctx.Err() != nil {
+		return 0
+	}
+	a.mu.Lock()
+	line, now := a.line, a.now
+	due := time.Since(a.rechecks) > recheckPause
+	a.mu.Unlock()
+	if err == nil {
+		if c.recent = append(c.recent, took.Seconds()); len(c.recent) > 6 {
+			c.recent = c.recent[1:]
+		}
+		if len(c.recent) == 6 && now != nil && now.M.Open > 0 && median(c.recent) > max(1.2, 4*now.M.Open) && due && a.mayMove(c.key) {
+			c.recent = nil
+			a.set(func() { a.rechecks = time.Now() })
+			a.search(true)
+		}
+		return healthEvery
+	}
+
+	id, reach := line.Look(ctx)
+	switch {
+	case ctx.Err() != nil:
+		return 0
+	case reach != ReachWorld: // not the config's fault: the line is dead. watchLine sees it come back.
+		a.leaveLine(func() { a.known, a.reach = true, reach })
+		return 0
+	case id.Key != c.key: // somebody else's line under the same address, such as another phone's hotspot
+		a.leaveLine(func() { a.haveLine, a.known = false, false })
+		ring(a.peek)
+		return 0
+	}
+	if a.mayMove(c.key) && now != nil {
+		n, _ := a.store.network(c.key)
+		others := slices.DeleteFunc(slices.Clone(n.Picks), func(p Pick) bool {
+			return a.has(p.Config) == nil || p.Config == now.Config && p.Addr == now.Addr
+		})
+		if p, ok := a.firstAnswering(ctx, others[:min(5, len(others))]); ok && a.bring(ctx, c, p) == nil {
+			if now.Config != p.Config {
+				a.set(func() { a.note = &Note{Kind: "good", Text: now.Name + " stopped answering. Now on " + p.Name + "."} })
+			}
+			return healthEvery
+		}
+	}
+	if ctx.Err() != nil {
+		return 0
+	}
+	return a.establish(ctx, c)
+}
+
+// mayMove says whether the app may change the config by itself on a network.
+func (a *App) mayMove(key string) bool {
+	auto := true
+	a.store.read(func(d *data) { auto = !d.Stay })
+	n, _ := a.store.network(key)
+	return auto && a.has(n.Pinned) == nil
+}
+
+// improve moves a running connection to the winner of a search when that is clearly better than what is in use.
+func (a *App) improve(ctx context.Context, c *conn, picks []Pick) {
+	a.mu.Lock()
+	now := a.now
+	a.mu.Unlock()
+	if now == nil || len(picks) == 0 || !a.mayMove(c.key) || a.has(picks[0].Config) == nil {
+		return
+	}
+	best, score := picks[0], math.Inf(1)
+	if now.M.Tries > 0 {
+		score = now.M.Score()
+	}
+	for _, p := range picks {
+		if p.same(*now) {
+			score = p.M.Score()
+		}
+	}
+	if best.same(*now) || best.M.Score() > 0.85*score {
+		return
+	}
+	if err := a.bring(ctx, c, best); err != nil {
+		if ctx.Err() == nil && a.bring(ctx, c, *now) != nil && ctx.Err() == nil {
+			a.remake(func() {})
+		}
+		return
+	}
+	text := "Moved to " + best.Name + "."
+	if now.Config == best.Config {
+		text = "Found a faster way for " + best.Name + "."
+	}
+	if now.M.Down > 0 {
+		text = fmt.Sprintf("%s %.0f Mbit/s, before %.0f.", text, best.M.Down, now.M.Down)
+	}
+	a.set(func() { a.note = &Note{Kind: "good", Text: text} })
+}
+
+// ---- the tunnel itself ----
+
+// bring puts the connection on a route: by exchanging the route of a running one, or by starting it.
+func (a *App) bring(ctx context.Context, c *conn, p Pick) error {
+	r, ok := a.route(ctx, p)
+	if !ok {
+		return errors.New("this config is gone")
+	}
+	a.mu.Lock()
+	line, declined := a.line, a.declined
+	a.mu.Unlock()
+	s := Spec{Link: r.Link.Raw, Front: r.Front, Addr: r.addr(), Setup: r.Setup, ECH: r.ECH, Iface: line.Iface}
+	choice, last := "", 0
+	a.store.read(func(d *data) {
+		s.Whole, s.IranDirect, choice, last = !d.Browsers && !declined, d.IranDirect, d.DNS, d.Port
+	})
+	if s.Whole {
+		s.DNS = nameServers(ctx, choice, line)
+	}
+	if c.up {
+		s.Port = c.spec.Port
+		if s.sameFrame(c.spec) && c.swap(ctx, s) == nil {
+			a.settle(c, p)
+			return nil
+		}
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+	}
+	c.down()
+	if s.Port = freePort(last); s.Port != last {
+		a.store.change(func(d *data) { d.Port = s.Port })
+	}
+	if err := a.start(ctx, c, &s); err != nil {
+		c.down()
+		return err
+	}
+	c.spec, c.up = s, true
+	if err := c.verify(ctx); err != nil {
+		c.down()
+		return err
+	}
+	a.settle(c, p)
+	return nil
+}
+
+func (a *App) settle(c *conn, p Pick) {
+	c.recent, c.fails = nil, 0
+	a.set(func() {
+		if !a.want {
+			return // turned off in the last moment; the next step takes it down
+		}
+		a.now, a.phase, a.note, a.port = &p, On, nil, c.spec.Port
+		a.covers = map[bool]string{true: "whole", false: "browsers"}[c.spec.Whole]
+		a.now = a.standing()
+	})
+}
+
+func (a *App) start(ctx context.Context, c *conn, s *Spec) error {
+	if s.Whole {
+		h, err := openHelper()
+		if errors.Is(err, errNoHelper) {
+			if err = installOnce(ctx); err == nil {
+				h, err = openHelper()
+			}
+		}
+		if err == nil {
+			c.helper = h
+			_, err = h.ask(ctx, request{Cmd: "start", Spec: s}, 25*time.Second)
+			return err
+		}
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		// Without the permission the browsers can still be covered. The window says so.
+		s.Whole, s.DNS = false, nil
+		a.set(func() { a.declined = true })
+	}
+	v, err := StartLive(*s)
+	if err != nil {
+		return err
+	}
+	c.live = v
+	c.undo, err = useSystemProxy(s.Port)
+	return err
+}
+
+// installOnce installs the helper without holding anyone up who stops waiting. The system's question stays on screen
+// then; the next attempt joins it instead of asking a second time.
+func installOnce(ctx context.Context) error {
+	installing.Lock()
+	if installing.done == nil {
+		done := make(chan struct{})
+		installing.done = done
+		go func() {
+			err := InstallHelper()
+			installing.Lock()
+			installing.err, installing.done = err, nil
+			installing.Unlock()
+			close(done)
+		}()
+	}
+	done := installing.done
+	installing.Unlock()
+	select {
+	case <-done:
+		installing.Lock()
+		defer installing.Unlock()
+		return installing.err
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
+var installing struct {
+	sync.Mutex
+	done chan struct{}
+	err  error
+}
+
+func (c *conn) swap(ctx context.Context, s Spec) error {
+	var err error
+	switch {
+	case c.helper != nil:
+		_, err = c.helper.ask(ctx, request{Cmd: "swap", Spec: &s}, 10*time.Second)
+	case c.live != nil:
+		err = c.live.Swap(s)
+	default:
+		err = errors.New("not connected")
+	}
+	if err == nil {
+		c.spec = s
+		err = c.verify(ctx)
+	}
+	return err
+}
+
+// down ends the connection and puts the system's settings back.
+func (c *conn) down() {
+	if c.undo != nil {
+		c.undo()
+	}
+	if c.live != nil {
+		c.live.Stop()
+	}
+	if c.helper != nil {
+		c.helper.ask(context.Background(), request{Cmd: "stop"}, 5*time.Second)
+		c.helper.close() // the helper stops the tunnel on this as well
+	}
+	c.undo, c.live, c.helper, c.up = nil, nil, nil, false
+}
+
+// verify asks for a page through the running connection.
+func (c *conn) verify(ctx context.Context) error {
+	for range 3 {
+		if _, err := c.page(ctx, 6*time.Second); err == nil {
+			return nil
+		}
+		if pause(ctx, 300*time.Millisecond); ctx.Err() != nil {
+			return ctx.Err()
+		}
+	}
+	return errors.New("the connection came up but no page answers through it")
+}
+
+func (c *conn) page(ctx context.Context, limit time.Duration) (time.Duration, error) {
+	return get204(ctx, throughPort(c.spec.Port, limit))
+}
+
+func throughPort(port int, limit time.Duration) *http.Client {
+	u := &url.URL{Scheme: "socks5", Host: net.JoinHostPort("127.0.0.1", strconv.Itoa(port))}
+	return &http.Client{Timeout: limit, Transport: &http.Transport{Proxy: http.ProxyURL(u), DisableKeepAlives: true}}
+}
+
+// freePort keeps the port used last when it is free: programs set up by hand then stay right.
+func freePort(last int) int {
+	for _, p := range []int{last, 21080, 0} {
+		if p == 0 && last == 0 {
+			p = 21080
+		}
+		if l, err := net.Listen("tcp", net.JoinHostPort("127.0.0.1", strconv.Itoa(p))); err == nil {
+			defer l.Close()
+			return l.Addr().(*net.TCPAddr).Port
+		}
+	}
+	return 21080
+}
+
+func pause(ctx context.Context, d time.Duration) {
+	select {
+	case <-ctx.Done():
+	case <-time.After(d):
+	}
+}
+
+func b2i(b bool) int {
+	if b {
+		return 1
+	}
+	return 0
+}
+
+func capital(s string) string {
+	if s == "" {
+		return s
+	}
+	return strings.ToUpper(s[:1]) + s[1:]
+}

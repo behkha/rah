@@ -1,10 +1,13 @@
 package engine
 
 import (
+	"encoding/binary"
 	"math/bits"
 	"net"
+	"net/netip"
 	"strings"
 	"syscall"
+	"unsafe"
 
 	"golang.org/x/sys/windows"
 	"golang.zx2c4.com/wireguard/windows/tunnel/winipcfg"
@@ -58,7 +61,26 @@ func CurrentLine() (Line, error) {
 	if best.Iface == "" {
 		return Line{}, errNoLine
 	}
+	best.Router = routerOf(best)
 	return best, nil
+}
+
+var sendARP = windows.NewLazySystemDLL("iphlpapi.dll").NewProc("SendARP")
+
+// routerOf asks for the gateway's hardware address; the system answers from its table of neighbours when it can.
+func routerOf(l Line) string {
+	gw, err := netip.ParseAddr(l.Gateway)
+	if err != nil || !gw.Is4() {
+		return ""
+	}
+	b := gw.As4()
+	var mac [8]byte
+	size := uint32(len(mac))
+	r, _, _ := sendARP.Call(uintptr(binary.LittleEndian.Uint32(b[:])), 0, uintptr(unsafe.Pointer(&mac)), uintptr(unsafe.Pointer(&size)))
+	if r != 0 || size != 6 {
+		return ""
+	}
+	return net.HardwareAddr(mac[:6]).String()
 }
 
 func isTunnel(row *winipcfg.MibIfRow2) bool {
@@ -68,7 +90,7 @@ func isTunnel(row *winipcfg.MibIfRow2) bool {
 		return true
 	}
 	d := strings.ToLower(row.Description())
-	for _, w := range []string{"wintun", "wireguard", "tailscale", "tap-windows", "openvpn", "tunnel", "vpn", "hyper-v", "vmware", "virtualbox"} {
+	for _, w := range []string{"wintun", "wireguard", "tailscale", "tap-windows", "openvpn", "tunnel", "vpn"} {
 		if strings.Contains(d, w) {
 			return true
 		}

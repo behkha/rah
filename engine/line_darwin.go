@@ -64,7 +64,29 @@ func CurrentLine() (Line, error) {
 		return Line{}, errNoLine
 	}
 	found.Kind = portKind(found.Iface)
+	found.Router = routerOf(found)
 	return found, nil
+}
+
+// routerOf reads the gateway's hardware address from the system's table of neighbours.
+func routerOf(l Line) string {
+	rib, err := route.FetchRIB(syscall.AF_INET, syscall.NET_RT_FLAGS, syscall.RTF_LLINFO)
+	if err != nil {
+		return ""
+	}
+	msgs, _ := route.ParseRIB(syscall.NET_RT_FLAGS, rib)
+	for _, m := range msgs {
+		rm, ok := m.(*route.RouteMessage)
+		if !ok || rm.Index != l.Index || len(rm.Addrs) <= unix.RTAX_GATEWAY {
+			continue
+		}
+		dst, ok := rm.Addrs[unix.RTAX_DST].(*route.Inet4Addr)
+		hw, ok2 := rm.Addrs[unix.RTAX_GATEWAY].(*route.LinkAddr)
+		if ok && ok2 && len(hw.Addr) == 6 && netip.AddrFrom4(dst.IP).String() == l.Gateway {
+			return net.HardwareAddr(hw.Addr).String()
+		}
+	}
+	return ""
 }
 
 var (

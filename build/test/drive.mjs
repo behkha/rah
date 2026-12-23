@@ -33,8 +33,12 @@ const card = () => ps("(Get-NetAdapter -Name Rah -ErrorAction SilentlyContinue).
 try {
   check("installed files", ["Rah.exe", "wintun.dll", "Uninstall.exe"].every(f => existsSync(`C:/Program Files/Rah/${f}`)));
   check("helper service runs", /Running/.test(ps("(Get-Service RahHelper).Status")), ps("(Get-Service RahHelper).Status"));
-  start();
-  check("window opens", await attach());
+  start(); await sleep(6000); screen("0-desktop");
+  const alive = ps("Get-Process Rah,msedgewebview2 -ErrorAction SilentlyContinue | Group-Object Name | ForEach-Object { $_.Name + ' ' + $_.Count }");
+  check("the app stays open", /Rah 2/.test(alive), alive); // the helper is one of the two
+  const ready = await attach();
+  check("window opens", ready, ready ? "" : ps("Get-WinEvent -FilterHashtable @{LogName='Application';Level=2} -MaxEvents 4 -ErrorAction SilentlyContinue | ForEach-Object { $_.Message.Substring(0,[Math]::Min(300,$_.Message.Length)) }") + " | listening: " + ps("(Get-NetTCPConnection -State Listen -LocalPort 9333 -ErrorAction SilentlyContinue).OwningProcess"));
+  if (!ready) throw new Error("no window to drive");
   let s = await until(s => s.network && s.configs.length, 40);
   check("network recognised, configs taken in", !!s, s && `${s.network.name}, ${s.configs.length} configs`);
   check("knows it is on Windows", s?.windows);

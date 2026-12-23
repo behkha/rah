@@ -12,8 +12,8 @@ import (
 	"github.com/xtls/xray-core/infra/conf"
 )
 
-// Spec describes the running connection. The privileged helper gets exactly this and builds the core's config itself,
-// so a program that reaches the helper cannot hand it a config of its own.
+// Spec describes the running connection. The privileged helper gets exactly this and builds the core's config itself:
+// nothing in it can name a file, a program or any setting the app does not know.
 type Spec struct {
 	Link       string       `json:"link"`
 	Front      bool         `json:"front"`
@@ -74,8 +74,8 @@ func StartLive(s Spec) (*Live, error) {
 		return nil, err
 	}
 	for _, d := range s.DNS {
-		if _, err := parseDNS(d.Addr); err != nil {
-			return nil, err
+		if a, err := parseDNS(d.Addr); err != nil || len(a) != 1 {
+			return nil, errors.New("a DNS address is not valid")
 		}
 	}
 	sniff := obj{"enabled": true, "destOverride": []string{"http", "tls", "quic"}, "routeOnly": true}
@@ -157,7 +157,8 @@ func StartLive(s Spec) (*Live, error) {
 }
 
 // Swap moves the connection to another route. Open downloads break; everything new uses the new route at once.
-func (v *Live) Swap(s Spec) error {
+func (v *Live) Swap(s Spec) (err error) {
+	defer caught(&err)
 	v.mu.Lock()
 	defer v.mu.Unlock()
 	if v.inst == nil {

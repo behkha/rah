@@ -52,6 +52,8 @@ func main() {
 			err = engine.InstallHelper(os.Args[2:]...)
 		case "remove-helper":
 			err = engine.RemoveHelper()
+		case "clean-up": // the uninstaller, after it ended the app by force
+			err = engine.CleanUp(dataDir())
 		case "serve":
 			err = serve()
 		default:
@@ -80,7 +82,8 @@ func dataDir() string {
 	return filepath.Join(base, "Rah")
 }
 
-// importFile takes in configs.txt from the data folder, where the installer puts it, or from beside the program, once.
+// importFile takes in configs.txt from the data folder, where the installer puts it, or from beside the program, as long
+// as the app has no configs yet.
 func importFile(ctx context.Context, a *engine.App) {
 	places := []string{filepath.Join(dataDir(), "configs.txt")}
 	if self, err := os.Executable(); err == nil {
@@ -90,11 +93,13 @@ func importFile(ctx context.Context, a *engine.App) {
 		}
 		places = append(places, filepath.Join(dir, "configs.txt"))
 	}
-	for _, p := range places {
-		if b, err := os.ReadFile(p); err == nil {
-			a.Import(ctx, string(b))
-			os.Remove(places[0]) // it holds private keys; the copy in the app's own store is enough
-			return
+	for i, p := range places {
+		b, err := os.ReadFile(p)
+		if err != nil {
+			continue
+		}
+		if a.Import(ctx, string(b)) && i == 0 {
+			os.Remove(p) // it holds private keys; the copy in the app's own store is enough
 		}
 	}
 }
@@ -175,11 +180,20 @@ func window(hidden bool) error {
 			}
 			return nil
 		}, atLogin.Load)},
-		Mac:            application.MacOptions{ApplicationShouldTerminateAfterLastWindowClosed: false},
-		Windows:        application.WindowsOptions{DisableQuitOnLastWindowClosed: true, WebviewUserDataPath: filepath.Join(dataDir(), "webview")},
-		SingleInstance: &application.SingleInstanceOptions{UniqueID: "app.rah", OnSecondInstanceLaunch: func(application.SecondInstanceData) { show() }},
-		OnShutdown:     func() { stop(); a.Close() },
+		Mac:     application.MacOptions{ApplicationShouldTerminateAfterLastWindowClosed: false},
+		Windows: application.WindowsOptions{DisableQuitOnLastWindowClosed: true, WebviewUserDataPath: filepath.Join(dataDir(), "webview")},
+		SingleInstance: &application.SingleInstanceOptions{UniqueID: "app.rah", OnSecondInstanceLaunch: func(d application.SecondInstanceData) {
+			if slices.Contains(d.Args, "--quit") {
+				app.Quit()
+			} else {
+				show()
+			}
+		}},
+		OnShutdown: func() { stop(); a.Wait(8 * time.Second) },
 	})
+	if slices.Contains(os.Args, "--quit") {
+		return nil // for the installer: there was no running copy to pass this on to
+	}
 	win = app.Window.NewWithOptions(application.WebviewWindowOptions{
 		Name: "main", Title: "Rah", Width: 400, Height: 620, DisableResize: true, URL: "/", Hidden: hidden,
 		Frameless: runtime.GOOS == "windows",
@@ -196,8 +210,8 @@ func window(hidden bool) error {
 	menu := app.NewMenu()
 	status := menu.Add("").SetEnabled(false)
 	toggle := menu.Add("Connect").OnClick(func(*application.Context) {
-		if s := a.State().Phase; s == engine.On || s == engine.Connecting {
-			go a.Disconnect()
+		if a.State().Want {
+			a.Disconnect()
 		} else {
 			a.Connect()
 		}
@@ -228,7 +242,7 @@ func window(hidden bool) error {
 			text = "No internet"
 		}
 		status.SetLabel(text)
-		toggle.SetLabel(map[bool]string{true: "Disconnect", false: "Connect"}[on || v.Phase == engine.Connecting])
+		toggle.SetLabel(map[bool]string{true: "Disconnect", false: "Connect"}[v.Want])
 		menu.Update()
 		tray.SetTooltip("Rah: " + strings.ToLower(text[:1]) + text[1:])
 	}
@@ -249,7 +263,7 @@ func window(hidden bool) error {
 			case <-changed:
 			}
 			v := a.State()
-			key := v.Phase
+			key := fmt.Sprint(v.Phase, v.Want)
 			if v.Network != nil {
 				key += v.Network.Name
 			}
@@ -286,6 +300,14 @@ func serve() error {
 		importFile(context.Background(), a)
 		a.Run(context.Background(), false)
 	}()
-	fmt.Println("http://127.0.0.1:8872")
-	return http.ListenAndServe("127.0.0.1:8872", pages(a, func(string, bool, string) error { return nil }, func() bool { return false }))
+	const addr = "127.0.0.1:8872"
+	fmt.Println("http://" + addr)
+	h := pages(a, func(string, bool, string) error { return nil }, func() bool { return false })
+	return http.ListenAndServe(addr, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Host != addr && r.Host != "localhost:8872" { // a web page elsewhere that points its own name here
+			http.Error(w, "no", http.StatusForbidden)
+			return
+		}
+		h.ServeHTTP(w, r)
+	}))
 }

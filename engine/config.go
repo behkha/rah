@@ -49,7 +49,7 @@ func gather(ctx context.Context, links []*Link, plain dialFunc, resolved map[str
 		}
 		// Unknown address on a Cloudflare port with a domain: treat as fronted, any Cloudflare address will do.
 		front := l.CanFront() && (len(addrs) == 0 || slices.ContainsFunc(addrs, isCloudflare))
-		key := l.Key(front)
+		key := l.Key()
 		c := byKey[key]
 		if c == nil {
 			c = &Config{Key: key, Name: l.Name, Link: l, Front: front}

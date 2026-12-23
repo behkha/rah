@@ -1,6 +1,8 @@
 package engine
 
 import (
+	"context"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"net"
@@ -15,14 +17,22 @@ import (
 	"golang.org/x/sys/windows/svc/mgr"
 )
 
+// wintunHash is that of bin/amd64/wintun.dll in wintun-0.14.1.zip.
+const wintunHash = "e5da8447dc2c320edc0fc52fa01885c103de8c118481f683643cacc3220dafce"
+
 const (
 	serviceName = "RahHelper"
 	helperPipe  = `\\.\pipe\rah-helper`
 )
 
+// pipeRights are reading and writing without the right to open another end under the same name, which would let any
+// program pose as the helper.
+const pipeRights = 0x12019b
+
 func dialHelper() (net.Conn, error) {
-	wait := 2 * time.Second
-	return winio.DialPipe(helperPipe, &wait)
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	return winio.DialPipeAccess(ctx, helperPipe, pipeRights)
 }
 
 // RunHelper is the service's main loop. It runs as the system account and answers people signed in at this computer.
@@ -39,7 +49,7 @@ type service struct{}
 func (service) Execute(_ []string, asks <-chan svc.ChangeRequest, state chan<- svc.Status) (bool, uint32) {
 	state <- svc.Status{State: svc.StartPending}
 	// SYSTEM and administrators in full; anyone signed in at the computer itself may talk to it, over the network nobody.
-	l, err := winio.ListenPipe(helperPipe, &winio.PipeConfig{SecurityDescriptor: "D:P(D;;GA;;;NU)(A;;GA;;;SY)(A;;GA;;;BA)(A;;GRGW;;;IU)"})
+	l, err := winio.ListenPipe(helperPipe, &winio.PipeConfig{SecurityDescriptor: "D:P(D;;GA;;;NU)(A;;GA;;;SY)(A;;GA;;;BA)(A;;0x12019b;;;IU)"})
 	if err != nil {
 		return false, 1
 	}
@@ -159,6 +169,9 @@ func protectedCopy() (string, error) {
 		b, err := os.ReadFile(filepath.Join(filepath.Dir(self), f))
 		if err != nil {
 			return "", fmt.Errorf("%s is missing next to the app", f)
+		}
+		if f == "wintun.dll" && fmt.Sprintf("%x", sha256.Sum256(b)) != wintunHash {
+			return "", errors.New("wintun.dll next to the app is not the right one")
 		}
 		to := filepath.Join(dir, map[bool]string{true: "Rah.exe", false: f}[f != "wintun.dll"])
 		if err := os.WriteFile(to, b, 0o755); err != nil {

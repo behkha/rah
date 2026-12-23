@@ -41,7 +41,8 @@ const lineName = { wifi: "this Wi-Fi", cable: "this cable", mobile: "this phone"
 function home() {
   const n = S.network, f = $("field"), none = !S.configs.length;
   paint(document.body, n?.color ?? "#888888");
-  const state = none && S.phase === "off" ? "empty" : S.phase;
+  const again = S.phase === "off" && S.want; // it did not work and will be tried again
+  const state = none && S.phase === "off" ? "empty" : again ? "again" : S.phase;
   f.className = "field" + ({ on: " on", connecting: " try", noline: " down", local: " down" }[state] ?? "");
   use("kind", n?.kind ?? "wifi");
   text("place", n?.place || (n && !n.known && !none ? "First time here" : { wifi: "Wi-Fi", cable: "Cable", mobile: "Phone" }[n?.kind] ?? ""));
@@ -55,6 +56,7 @@ function home() {
     noline: ["warn", n ? `No internet on ${line}` : "This computer is offline", "Try again", "again", "connect"],
     local: ["warn", "Only sites inside Iran answer", "Try again", "again", "connect"],
     empty: ["dots", "No configs yet", "Add configs", "plus", "add"],
+    again: ["warn", "Not connected yet", "Stop trying", "off", "disconnect"],
     off: ["off", "Not connected", "Connect", "pow", "connect"],
   }[state];
   use("sticon", ic); text("status", words); text("mainlabel", label); use("mainicon", mic); $("main").dataset.do = cmd;
@@ -71,7 +73,11 @@ function home() {
   text("cfg", w?.name ?? (S.phase === "connecting" && S.find ? `${passed} of ${S.find.rows.length} passed so far` : none ? "" : `${S.configs.length} configs`));
   $("toconfigs").hidden = none; $("facts").hidden = none;
 
-  const note = S.note ?? (S.phase === "on" && S.whole && S.other ? { kind: "warn", text: `${S.other} is on as well. Turn it off, or the two get in each other’s way.`, fixed: true } : null);
+  const waits = S.want && (S.phase === "noline" || S.phase === "local");
+  const note = S.note
+    ?? (S.phase === "on" && S.whole && S.covers === "browsers" ? { kind: "warn", text: "Only browsers and similar apps are covered.", label: "Cover everything", do: "whole", fixed: true } : null)
+    ?? (S.phase === "on" && S.covers === "whole" && S.other ? { kind: "warn", text: `${S.other} is on as well. Turn it off, or the two get in each other’s way.`, fixed: true } : null)
+    ?? (waits ? { kind: "", text: "Connects by itself when the line is back.", label: "Don’t", do: "disconnect", fixed: true } : null);
   $("note").hidden = !note; $("foot").hidden = !!note || none;
   if (note) {
     $("note").className = `note ${note.kind}`;
@@ -83,7 +89,7 @@ function home() {
   if (S.note?.kind === "good") noteTimer = setTimeout(() => act("dismiss"), 15000);
   text("checked", S.checked ? `Checked ${when(S.checked)}` : "");
   text("find", S.find ? "Stop looking" : S.checked ? "Find again" : "Find the best");
-  $("find").hidden = S.phase === "connecting" || S.phase === "noline" || S.phase === "local";
+  $("find").hidden = S.phase !== "on" && S.phase !== "off";
 }
 function fact(id, value, unit) {
   const want = value ? `${value} ${unit}` : "–";
@@ -116,12 +122,13 @@ function configs() {
   if (silent.length) {
     const m = button("more", `${silent.length} gave no answer`, () => { silentOpen = !silentOpen; draw(); });
     m.setAttribute("aria-expanded", silentOpen); m.append(icon("chev")); rows.push(m);
-    if (silentOpen) { silent.forEach(line); if (!S.find) rows.push(el("div", "acts", button("sbtn", `Remove these ${silent.length}`, () => { silentOpen = false; act("removesilent"); }))); }
+    const dead = silent.filter(c => !c.other).length; // the rest works on another network
+    if (silentOpen) { silent.forEach(line); if (!S.find && dead) rows.push(el("div", "acts", button("sbtn", dead === silent.length ? `Remove these ${dead}` : `Remove the ${dead} that work nowhere`, () => { silentOpen = false; act("removesilent"); }))); }
   }
   keep($("list"), () => $("list").replaceChildren(...rows));
   $("cols").hidden = !live.length;
   const pinned = S.configs.find(c => c.pinned), r = el("div", "row", el("span", "", pinned ? `Always ${pinned.name}` : "Best on this network"));
-  r.append(el("span", "v", S.find ? button("sbtn", "Stop looking", () => act("stopfind")) : pinned ? button("sbtn", "Use the best one", () => act("best")) : button("sbtn", "Find again", () => act("find"))));
+  r.append(el("span", "v", S.find ? (S.phase === "connecting" ? "" : button("sbtn", "Stop looking", () => act("stopfind"))) : pinned ? button("sbtn", "Use the best one", () => act("best")) : button("sbtn", "Find again", () => act("find"))));
   keep($("pick"), () => $("pick").replaceChildren(r));
 }
 // Redrawing must not lose the scroll position or the keyboard's place.

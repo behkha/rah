@@ -19,6 +19,8 @@ type View struct {
 	N        int        `json:"n"`
 	Version  string     `json:"version"`
 	Phase    string     `json:"phase"`
+	Want     bool       `json:"want"`   // it is meant to be on, and gets there by itself
+	Covers   string     `json:"covers"` // what the running connection covers: whole, browsers
 	Network  *NetView   `json:"network"`
 	Now      *NowView   `json:"now"`
 	Find     *Progress  `json:"find"`
@@ -66,13 +68,14 @@ type ConfView struct {
 	Current bool    `json:"current"`
 	Pinned  bool    `json:"pinned"`
 	Setup   string  `json:"setup,omitempty"` // the settings found for it here, in technical words
+	Other   bool    `json:"other,omitempty"` // it works on another network
 }
 
 // State takes a snapshot for the window.
 func (a *App) State() View {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	v := View{N: a.version, Version: Version, Phase: a.phase, Find: a.progress, Note: a.note, Configs: []ConfView{}, Networks: []NetView{}, Subs: []string{}, Other: a.other, OwnDNS: a.ownDNS}
+	v := View{N: a.version, Version: Version, Phase: a.phase, Want: a.want, Covers: a.covers, Find: a.progress, Note: a.note, Configs: []ConfView{}, Networks: []NetView{}, Subs: []string{}, Other: a.other, OwnDNS: a.ownDNS}
 	n, known := a.store.network(a.id.Key)
 	if a.id.Key != "" {
 		v.Network = &NetView{Key: a.id.Key, Name: first(n.Name, a.id.Name), Color: first(n.Color, a.id.Color), Place: n.Place,
@@ -103,7 +106,7 @@ func (a *App) State() View {
 		}
 	}
 	seen := map[string]bool{}
-	setups := map[string]string{}
+	setups, elsewhere := map[string]string{}, a.store.elsewhere(a.id.Key)
 	for _, p := range slices.Backward(n.Picks) {
 		setups[p.Config] = p.Setup.Words()
 	}
@@ -114,7 +117,7 @@ func (a *App) State() View {
 		seen[c.Key] = true
 		v.Configs = append(v.Configs, ConfView{Key: c.Key, Name: c.Name, State: state, Down: m.Down, Up: m.Up, Open: m.Open,
 			Drops:   m.Fails > 0 || m.Stall > 0,
-			Current: a.now != nil && a.phase == On && a.now.Config == c.Key, Pinned: n.Pinned == c.Key, Setup: setups[c.Key]})
+			Current: a.now != nil && a.phase == On && a.now.Config == c.Key, Pinned: n.Pinned == c.Key, Setup: setups[c.Key], Other: elsewhere[c.Key]})
 	}
 	if a.progress != nil {
 		rows := slices.Clone(a.progress.Rows)
@@ -177,6 +180,8 @@ func (a *App) Do(ctx context.Context, q Ask) (r Answer) {
 	switch q.Do {
 	case "connect":
 		a.Connect()
+	case "retry":
+		a.Retry()
 	case "disconnect":
 		a.Disconnect()
 	case "find":
@@ -191,23 +196,25 @@ func (a *App) Do(ctx context.Context, q Ask) (r Answer) {
 		return a.add(ctx, q.Text)
 	case "remove":
 		a.remove(func(c *Config) bool { return c.Key == q.Key })
-	case "removesilent":
+	case "removesilent": // silent here, and not known to work anywhere else
 		n, _ := a.store.network(here)
-		a.remove(func(c *Config) bool { return slices.Contains(n.Dead, c.Key) })
+		keep := a.store.elsewhere(here)
+		a.remove(func(c *Config) bool { return slices.Contains(n.Dead, c.Key) && !keep[c.Key] })
 	case "use", "best":
-		a.store.change(func(d *data) {
-			if n := d.Networks[here]; n != nil {
-				n.Pinned = q.Key
-			}
-		})
-		a.set(func() { a.note = nil; a.now = a.standing() })
-		a.Connect()
+		a.mu.Lock()
+		id := a.id
+		a.mu.Unlock()
+		if id.Key == "" {
+			return fail(errors.New("there is no network at the moment"))
+		}
+		a.store.change(func(d *data) { d.network(id).Pinned = q.Key; d.WasOn = true })
+		a.remake(func() { a.want = true })
 	case "whole":
 		a.store.change(func(d *data) { d.Browsers = !q.On })
-		a.reframe()
+		a.remake(func() { a.declined = false })
 	case "iran":
 		a.store.change(func(d *data) { d.IranDirect = q.On })
-		a.reframe()
+		a.remake(func() {})
 	case "move":
 		a.store.change(func(d *data) { d.Stay = !q.On })
 		a.set(func() {})
@@ -217,7 +224,7 @@ func (a *App) Do(ctx context.Context, q Ask) (r Answer) {
 			return fail(err)
 		}
 		a.store.change(func(d *data) { d.DNS = strings.TrimSpace(q.Text) })
-		a.reframe()
+		a.remake(func() {})
 		return Answer{Text: said}
 	case "network":
 		a.store.change(func(d *data) {
@@ -231,6 +238,9 @@ func (a *App) Do(ctx context.Context, q Ask) (r Answer) {
 		a.set(func() { a.now = a.standing() })
 	case "removesub":
 		a.store.change(func(d *data) {
+			for _, l := range d.SubLinks[q.Key] {
+				d.Hidden = slices.DeleteFunc(d.Hidden, func(h string) bool { return h == l })
+			}
 			d.Subs = slices.DeleteFunc(d.Subs, func(s string) bool { return s == q.Key })
 			delete(d.SubLinks, q.Key)
 		})
@@ -241,20 +251,6 @@ func (a *App) Do(ctx context.Context, q Ask) (r Answer) {
 		return fail(errors.New("unknown command"))
 	}
 	return
-}
-
-// reframe restarts a running connection after a setting that a change of route cannot carry over.
-func (a *App) reframe() {
-	a.set(func() { a.note = nil })
-	if !a.wanted() {
-		return
-	}
-	go func() {
-		a.op.Lock()
-		a.takeDown()
-		a.op.Unlock()
-		a.connect()
-	}()
 }
 
 func (a *App) forPhone(ctx context.Context, key string) Answer {
@@ -313,52 +309,83 @@ func (a *App) check(text string) (r Answer) {
 	return
 }
 
+// add stores the configs in a text, then loads its subscriptions. One that does not load is kept and tried again later.
 func (a *App) add(ctx context.Context, text string) (r Answer) {
 	r = a.check(text)
 	subs, rest := splitSubs(text)
 	links, _ := ParseLinks(rest)
-	for _, u := range subs {
-		got, err := a.fetchSub(ctx, u)
-		if err != nil {
-			return Answer{Error: "The subscription did not load: " + err.Error() + "."}
-		}
-		r.Count += len(got)
-		a.store.change(func(d *data) {
-			if !slices.Contains(d.Subs, u) {
-				d.Subs = append(d.Subs, u)
-			}
-			d.SubLinks[u], d.SubsAt = got, time.Now()
-		})
-	}
-	a.store.change(func(d *data) {
+	err := a.store.change(func(d *data) {
 		for _, l := range links {
 			if !slices.Contains(d.Links, l.Raw) {
 				d.Links = append(d.Links, l.Raw)
 			}
+			d.Hidden = slices.DeleteFunc(d.Hidden, func(h string) bool { return h == l.Raw })
+		}
+		for _, u := range subs {
+			if !slices.Contains(d.Subs, u) {
+				d.Subs = append(d.Subs, u)
+			}
 		}
 	})
+	if err != nil {
+		return Answer{Error: "The configs could not be saved: " + err.Error() + "."}
+	}
+	for _, u := range subs {
+		got, err := a.fetchSub(ctx, u)
+		if err != nil {
+			r.Error = "The subscription did not load: " + err.Error() + ". It is tried again later."
+			continue
+		}
+		r.Count += len(got)
+		a.store.change(func(d *data) { d.SubLinks[u] = got })
+	}
 	a.reload(ctx)
 	return
 }
 
-// Import adds configs from a text, for the file that comes with the installer. It returns how many were new.
-func (a *App) Import(ctx context.Context, text string) int { return a.add(ctx, text).Count }
+// Import takes in the configs of the file that comes with the installer, if there are none yet. It says whether the
+// file is done with.
+func (a *App) Import(ctx context.Context, text string) bool {
+	if a.HasConfigs() {
+		return true
+	}
+	r := a.add(ctx, text)
+	if !a.HasConfigs() {
+		return false
+	}
+	a.set(func() {
+		a.note = &Note{Kind: "good", Text: fmt.Sprintf("%d configs taken in from configs.txt.", len(a.configs))}
+	})
+	return r.Error == "" || r.Count > 0
+}
+
+// HasConfigs says whether any config or subscription is stored.
+func (a *App) HasConfigs() (yes bool) {
+	a.store.read(func(d *data) { yes = len(d.Links) > 0 || len(d.Subs) > 0 })
+	return
+}
 
 func (a *App) remove(gone func(*Config) bool) {
 	keys := map[string]bool{}
-	for _, c := range a.configsNow() {
+	a.mu.Lock()
+	for _, c := range a.configs {
 		if gone(c) {
 			keys[c.Key] = true
 		}
 	}
+	a.mu.Unlock()
 	drop := func(raw string) bool {
 		l, err := ParseLink(raw)
-		return err == nil && (keys[l.Key(true)] || keys[l.Key(false)])
+		return err == nil && keys[l.Key()]
 	}
 	a.store.change(func(d *data) {
 		d.Links = slices.DeleteFunc(d.Links, drop)
-		for u := range d.SubLinks {
-			d.SubLinks[u] = slices.DeleteFunc(d.SubLinks[u], drop)
+		for _, list := range d.SubLinks { // those come back with every refresh, so they are hidden
+			for _, raw := range list {
+				if drop(raw) && !slices.Contains(d.Hidden, raw) {
+					d.Hidden = append(d.Hidden, raw)
+				}
+			}
 		}
 		for _, n := range d.Networks {
 			n.Picks = slices.DeleteFunc(n.Picks, func(p Pick) bool { return keys[p.Config] })
@@ -370,26 +397,49 @@ func (a *App) remove(gone func(*Config) bool) {
 	a.reload(context.Background())
 }
 
+// elsewhere lists the configs that are known to work on any network but this one.
+func (s *Store) elsewhere(here string) map[string]bool {
+	out := map[string]bool{}
+	s.read(func(d *data) {
+		for k, n := range d.Networks {
+			for _, p := range n.Picks {
+				if k != here {
+					out[p.Config] = true
+				}
+			}
+		}
+	})
+	return out
+}
+
 // fetchSub loads a subscription: through the running connection when there is one, else past the filter on the line.
+// Only over https: on the open line anybody between could put in servers of their own.
 func (a *App) fetchSub(ctx context.Context, u string) ([]string, error) {
 	p, err := url.Parse(u)
 	if err != nil || p.Host == "" {
 		return nil, errors.New("the address is not valid")
 	}
+	if p.Scheme != "https" {
+		return nil, errors.New("only https:// addresses are safe for this")
+	}
 	a.mu.Lock()
-	on, plain := a.phase == On, a.plain
+	on, plain, port := a.phase == On, a.plain, a.port
 	a.mu.Unlock()
 	var c *http.Client
 	switch {
 	case on:
-		proxy := &url.URL{Scheme: "socks5", Host: fmt.Sprintf("127.0.0.1:%d", a.spec.Port)}
-		c = &http.Client{Timeout: 20 * time.Second, Transport: &http.Transport{Proxy: http.ProxyURL(proxy), DisableKeepAlives: true}}
+		c = throughPort(port, 20*time.Second)
 	case plain != nil:
 		c = httpClient(plain.Dial, true, 20*time.Second)
 	default:
-		return nil, errors.New("there is no internet")
+		return nil, errors.New("there is no internet yet")
 	}
-	c.CheckRedirect = nil
+	c.CheckRedirect = func(r *http.Request, via []*http.Request) error {
+		if r.URL.Scheme != "https" || len(via) > 5 {
+			return errors.New("the address leads away from https")
+		}
+		return nil
+	}
 	req, err := http.NewRequestWithContext(ctx, "GET", u, nil)
 	if err != nil {
 		return nil, err
@@ -418,28 +468,43 @@ func (a *App) fetchSub(ctx context.Context, u string) ([]string, error) {
 	return out, nil
 }
 
-// refreshSubs reloads the subscriptions once a day while connected.
-func (a *App) refreshSubs(ctx context.Context) {
-	var subs []string
-	a.store.read(func(d *data) {
-		if time.Since(d.SubsAt) > 24*time.Hour {
-			subs = append(subs, d.Subs...)
-		}
-	})
-	if len(subs) == 0 {
+// refreshSubs reloads the subscriptions once a day, and those that never loaded every quarter of an hour.
+func (a *App) refreshSubs() {
+	a.mu.Lock()
+	ready := a.known && a.reach == ReachWorld && time.Since(a.subsTry) > 15*time.Minute
+	a.mu.Unlock()
+	if !ready {
 		return
 	}
-	a.store.change(func(d *data) { d.SubsAt = time.Now() })
-	for _, u := range subs {
-		if got, err := a.fetchSub(ctx, u); err == nil {
-			a.store.change(func(d *data) {
-				if slices.Contains(d.Subs, u) {
-					d.SubLinks[u] = got
-				}
-			})
+	var due []string
+	a.store.read(func(d *data) {
+		for _, u := range d.Subs {
+			if len(d.SubLinks[u]) == 0 || time.Since(d.SubsAt) > 24*time.Hour {
+				due = append(due, u)
+			}
 		}
+	})
+	if len(due) == 0 {
+		return
 	}
-	a.reload(ctx)
+	a.set(func() { a.subsTry = time.Now() })
+	go func() {
+		all := true
+		for _, u := range due {
+			got, err := a.fetchSub(a.root, u)
+			if all = all && err == nil; err == nil {
+				a.store.change(func(d *data) {
+					if slices.Contains(d.Subs, u) {
+						d.SubLinks[u] = got
+					}
+				})
+			}
+		}
+		if all {
+			a.store.change(func(d *data) { d.SubsAt = time.Now() })
+		}
+		a.reload(a.root)
+	}()
 }
 
 // Handler serves the state and the commands to the window. It refuses callers that are not the window itself.

@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"crypto/sha256"
 	"encoding/base64"
 	"errors"
 	"fmt"
@@ -100,6 +101,11 @@ func InstallHelper(args ...string) error {
 <key>ProgramArguments</key><array><string>` + helperPath + `</string><string>helper</string><string>` + uid + `</string></array>
 <key>RunAtLoad</key><true/><key>KeepAlive</key><true/><key>ProcessType</key><string>Interactive</string>
 </dict></plist>`
+	own, err := os.ReadFile(self)
+	if err != nil {
+		return err
+	}
+	hash := fmt.Sprintf("%x", sha256.Sum256(own))
 	q := func(s string) string { return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'" }
 	script := strings.Join([]string{
 		"set -e",
@@ -107,6 +113,8 @@ func InstallHelper(args ...string) error {
 		"launchctl bootout system/" + helperLabel + " 2>/dev/null || true",
 		"cp -f " + q(self) + " " + q(helperPath+".new"),
 		"chown root:wheel " + q(helperPath+".new"),
+		// the file could have been exchanged while the question was on screen
+		"[ \"$(/usr/bin/shasum -a 256 " + q(helperPath+".new") + " | cut -d' ' -f1)\" = " + hash + " ] || { rm -f " + q(helperPath+".new") + "; exit 1; }",
 		"chmod 755 " + q(helperPath+".new"),
 		"mv -f " + q(helperPath+".new") + " " + q(helperPath),
 		"echo " + base64.StdEncoding.EncodeToString([]byte(plist)) + " | base64 -D > " + q(helperPlist),

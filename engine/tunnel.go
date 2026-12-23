@@ -31,8 +31,17 @@ type Tunnel struct {
 	inst *core.Instance
 }
 
+// caught turns a crash inside the core's own code into an error. Links come from anywhere, and some odd values make it
+// fall over while it reads its config.
+func caught(err *error) {
+	if r := recover(); r != nil {
+		*err = fmt.Errorf("the core cannot use this config (%v)", r)
+	}
+}
+
 // startCore runs the core with a JSON-shaped config.
-func startCore(cfg obj) (*core.Instance, error) {
+func startCore(cfg obj) (inst *core.Instance, err error) {
+	defer caught(&err)
 	data, err := json.Marshal(cfg)
 	if err != nil {
 		return nil, err
@@ -41,7 +50,7 @@ func startCore(cfg obj) (*core.Instance, error) {
 	if err != nil {
 		return nil, fmt.Errorf("the core refused the config: %w", err)
 	}
-	inst, err := core.New(pb)
+	inst, err = core.New(pb)
 	if err != nil {
 		return nil, fmt.Errorf("the core did not start: %w", err)
 	}

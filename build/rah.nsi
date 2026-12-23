@@ -1,6 +1,7 @@
 ; Installer for Windows 11. Built with:  makensis build/rah.nsi   (Rah.exe and wintun.dll must be in dist/windows)
 Unicode true
 !include MUI2.nsh
+!include LogicLib.nsh
 !define NAME "Rah"
 !define UNKEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\Rah"
 !ifndef VERSION
@@ -44,22 +45,28 @@ FunctionEnd
 
 Section
   SetShellVarContext current
-  ; an update: end the running copy and its helper first
-  nsExec::Exec 'taskkill /F /IM Rah.exe /FI "SESSION ne 0"'
-  nsExec::Exec 'sc stop RahHelper'
-  Sleep 2500
+  ; an update: end the running copy and its helper first. Full paths: a bare name would be looked for beside the installer
+  ${If} ${FileExists} "$INSTDIR\Rah.exe"
+    nsExec::Exec '"$INSTDIR\Rah.exe" --quit'
+    Sleep 4000
+    nsExec::Exec '"$SYSDIR\taskkill.exe" /F /IM Rah.exe /FI "SESSION ne 0"'
+    nsExec::Exec '"$SYSDIR\sc.exe" stop RahHelper'
+    Sleep 2500
+  ${EndIf}
   CreateDirectory "$APPDATA\Rah"
-  IfFileExists "$INSTDIR\Rah.exe" +3 0 ; only a first install starts with the computer by itself
+  ${IfNot} ${FileExists} "$INSTDIR\Rah.exe" ; only a first install starts with the computer by itself
     FileOpen $0 "$APPDATA\Rah\first-run" w
     FileClose $0
+  ${EndIf}
   SetOutPath "$INSTDIR"
   File "..\dist\windows\Rah.exe"
   File "..\dist\windows\wintun.dll"
   File "..\dist\windows\wintun-license.txt"
   WriteUninstaller "$INSTDIR\Uninstall.exe"
   ; configs lying next to the installer are taken in at the first start
-  IfFileExists "$EXEDIR\configs.txt" 0 +2
+  ${If} ${FileExists} "$EXEDIR\configs.txt"
     CopyFiles /SILENT "$EXEDIR\configs.txt" "$APPDATA\Rah\configs.txt"
+  ${EndIf}
   nsExec::ExecToStack '"$INSTDIR\Rah.exe" install-helper'
   Pop $0
   CreateShortcut "$SMPROGRAMS\Rah.lnk" "$INSTDIR\Rah.exe"
@@ -75,7 +82,10 @@ SectionEnd
 
 Section "Uninstall"
   SetShellVarContext current
-  nsExec::Exec 'taskkill /F /IM Rah.exe /FI "SESSION ne 0"'
+  nsExec::Exec '"$INSTDIR\Rah.exe" --quit'
+  Sleep 4000
+  nsExec::Exec '"$SYSDIR\taskkill.exe" /F /IM Rah.exe /FI "SESSION ne 0"'
+  nsExec::Exec '"$INSTDIR\Rah.exe" clean-up'
   nsExec::Exec '"$INSTDIR\Rah.exe" remove-helper'
   Sleep 1500
   Delete "$SMPROGRAMS\Rah.lnk"

@@ -15,13 +15,14 @@ type Line struct {
 	Gateway string `json:"gateway"`
 	IP      string `json:"ip"`
 	Kind    string `json:"kind"` // wifi, cable, mobile
+	Router  string `json:"-"`    // the gateway's hardware address, when the system knows it
 }
 
 var errNoLine = errors.New("this computer has no network connection")
 
 // Same says whether two readings are the same connection to the same place.
 func (l Line) Same(o Line) bool {
-	return l.Iface == o.Iface && l.Gateway == o.Gateway && l.IP == o.IP
+	return l.Iface == o.Iface && l.Gateway == o.Gateway && l.IP == o.IP && (l.Router == o.Router || l.Router == "" || o.Router == "")
 }
 
 // Dial connects straight over the physical line, past any VPN that is on (this app's own included).

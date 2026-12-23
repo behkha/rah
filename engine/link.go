@@ -261,9 +261,9 @@ type BadLine struct {
 
 // Key identifies a config apart from its name and, behind Cloudflare, its address: links that differ only in
 // the Cloudflare address are one config with several known addresses.
-func (l *Link) Key(front bool) string {
+func (l *Link) Key() string {
 	addr := l.Address
-	if front {
+	if l.CanFront() && (isCloudflare(addr) || addr == l.domain()) {
 		addr = ""
 	}
 	mode := l.mode

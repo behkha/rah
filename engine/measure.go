@@ -258,8 +258,8 @@ func send(ctx context.Context, dial dialFunc, each int64, timeout time.Duration)
 }
 
 // steady watches a video-like download (8 Mbit/s at most) while asking for a page every second.
-func steady(ctx context.Context, dial dialFunc, secs int, m *Measure) {
-	ctx, cancel := context.WithTimeout(ctx, time.Duration(secs)*time.Second)
+func steady(whole context.Context, dial dialFunc, secs int, m *Measure) {
+	ctx, cancel := context.WithTimeout(whole, time.Duration(secs)*time.Second)
 	defer cancel()
 	var got atomic.Int64
 	go func() {
@@ -298,7 +298,7 @@ func steady(ctx context.Context, dial dialFunc, secs int, m *Measure) {
 			wg.Add(1)
 			go func() {
 				defer wg.Done()
-				_, err := get204(context.WithoutCancel(ctx), c)
+				_, err := get204(whole, c)
 				mu.Lock()
 				defer mu.Unlock()
 				m.Tries++
