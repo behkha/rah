@@ -21,7 +21,8 @@ Rah has no paid Apple or Microsoft signature, so both systems warn you the first
 ### Windows
 
 1. Open `Rah-Setup.exe`. If a blue window says that Windows protected your PC, click **More info**, then **Run anyway**.
-2. Say yes when Windows asks for permission. Rah opens at the end.
+2. Say yes when Windows asks for permission, then click **Finish**. From now on Rah starts with the computer; you can turn
+   that off in its settings.
 
 On some computers Smart App Control blocks every app without a signature and has no "Run anyway". Rah runs there only with
 Smart App Control turned off (Windows Security, App & browser control), which removes that protection for all apps.
@@ -37,7 +38,8 @@ Smart App Control turned off (Windows Security, App & browser control), which re
 
 1. Turn off any other VPN app.
 2. Click **Add configs** and paste your links, all at once if you like.
-3. Click **Connect**. On a Mac, macOS asks for your password once, so that Rah can cover the whole computer.
+3. Click **Connect**. On a Mac, macOS asks for your password, so that Rah can cover the whole computer. It asks again only
+   when an update changes that part.
 
 Rah goes online with the first config that gets through and looks for a faster one while you use it. That takes a few
 minutes and downloads test files, so think twice on expensive mobile data; **Stop looking** ends it.
@@ -47,14 +49,15 @@ Closing the window leaves the connection on. Rah stays in the menu bar on a Mac 
 ## Good to know
 
 - Iranian sites skip the tunnel. You can change that in the settings.
-- Your links stay on your computer. Rah has no account and collects nothing. To measure speed it uses public test files
-  from Cloudflare, CacheFly, Google, kernel.org and Mozilla, through your configs.
+- Your links stay on your computer. Rah has no account and collects nothing.
+- Rah asks Cloudflare for your public address to see which operator you are on, and public DNS servers for names. Speed is
+  measured through your configs, with test files from CacheFly, Google, kernel.org and Mozilla and uploads to Cloudflare.
 - A config link works like a password. Never post one, not even in an issue here.
 - An update is a new download, installed over the old one. Your configs stay.
 
 ## Remove it
 
-**Windows:** Settings, Apps, Rah, Uninstall. Your links stay in `%APPDATA%\Rah` until you delete that folder.
+**Windows:** Settings, Apps, Installed apps, Rah, Uninstall. Your links stay in `%APPDATA%\Rah` until you delete that folder.
 
 **Mac:** disconnect, run this in Terminal to remove the part that covers the whole computer, then quit Rah and move it
 to the Trash. Your links stay in `~/Library/Application Support/Rah` until you delete that folder.
