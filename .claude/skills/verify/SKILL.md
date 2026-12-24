@@ -41,6 +41,12 @@ LABDNS=google LAB=names /tmp/rah-lab configs.txt    # names as programs get them
 python3 build/test/flows.py
 ```
 About eight minutes. Every line must say PASS. Data races are counted; the known ones are all inside xray-core.
+- Beside the installed app the very first connection takes 31 s: both want port 21080 (issue 7). It is not a slow search.
+- On a weak line failures say nothing about the app. A far end on this computer takes the operator out of it:
+```bash
+go build -tags lab -o /tmp/farend ./cmd/farend && mkdir -p /tmp/far && /tmp/farend /tmp/far &
+python3 build/test/flows.py /tmp/far/configs.txt
+```
 
 ## 4. The window
 ```bash
@@ -70,7 +76,8 @@ The owner's internet drops for a few seconds, so say so first.
 ```
 A raised `helperVersion` makes the app ask for the Mac's password once: the owner types it.
 - The `mac` job of the workflow installs the helper from a copy marked as downloaded. It does not connect.
-- On: `curl https://www.cloudflare.com/cdn-cgi/trace` shows the server's country, and
+- On: a page opens in Chrome or the browser pane. curl is no proof: some lines let its greeting through and drop Chrome's.
+- `curl https://www.cloudflare.com/cdn-cgi/trace` shows the server's country, and
   `dscacheutil -q host -a name www.youtube.com` a real address.
 - Off: `netstat -rn -f inet | grep 172.19.0` and `scutil --dns | grep 172.19.0` are both empty.
 - Browsers only: `scutil --proxy` shows 127.0.0.1, `nscurl` leaves through the server, plain `curl` does not. Gone after Off.
