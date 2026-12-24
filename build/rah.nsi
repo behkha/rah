@@ -62,6 +62,7 @@ Section
   File "..\dist\windows\Rah.exe"
   File "..\dist\windows\wintun.dll"
   File "..\dist\windows\wintun-license.txt"
+  File "..\THIRD-PARTY-LICENSES.txt"
   WriteUninstaller "$INSTDIR\Uninstall.exe"
   ; configs lying next to the installer are taken in at the first start
   ${If} ${FileExists} "$EXEDIR\configs.txt"

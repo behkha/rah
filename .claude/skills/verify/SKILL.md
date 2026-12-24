@@ -18,7 +18,8 @@ Pick the checks the change can break, cheapest first. A pass holds only for the 
 Before you start
 - The installed `/Applications/Rah.app` carries the owner's internet and usually this conversation as well. Never kill it.
   Checks 1 to 4 run beside it: they bind to the real network card.
-- `configs.txt` holds private keys. Never print it, commit it or put it in a report.
+- `configs.txt` holds private keys. Never print it, commit it or put it in a report. The repository is public: so is
+  everything pushed, and every log and file of the Windows run.
 - Measure one thing at a time. Two searches on one line spoil each other, and after many in a row the test hosts refuse
   the server (HTTP 429), which looks like a bad config. Ask them from the server before you blame the line.
 
@@ -57,6 +58,7 @@ The owner's internet drops for a few seconds, so say so first.
 /Applications/Rah.app/Contents/MacOS/Rah --quit; sleep 3; ditto dist/Rah.app /Applications/Rah.app && open /Applications/Rah.app
 ```
 A raised `helperVersion` makes the app ask for the Mac's password once: the owner types it.
+- The `mac` job of the workflow installs the helper from a copy marked as downloaded. It does not connect.
 - On: `curl https://www.cloudflare.com/cdn-cgi/trace` shows the server's country, and
   `dscacheutil -q host -a name www.youtube.com` a real address.
 - Off: `netstat -rn -f inet | grep 172.19.0` and `scutil --dns | grep 172.19.0` are both empty.
@@ -70,6 +72,17 @@ gh run watch -R behkha/rah --exit-status $(gh run list -R behkha/rah -L1 --json 
 gh run download -R behkha/rah -n report -D /tmp/rah-report
 ```
 Read `report.txt` and look at two or three of the pictures. The same run leaves the installer as `Rah-Windows`.
+
+## 7. Release
+1. New version number in `engine/helper.go` (`Version`), `build/rah.nsi` and `winres/winres.json`; the last one needs
+   `go run github.com/tc-hib/go-winres@latest make --arch amd64`. Commit, push, wait for the run to pass, both jobs.
+2. Build the Mac image from that same commit: `git status --short` is empty, then `GOMAXPROCS=6 ./build/mac.sh release`.
+3. Take the installer of that run and publish exactly these two files. `dist/Rah for Windows/` holds private links.
+```bash
+gh run download -R behkha/rah -n Rah-Windows -D /tmp/rah-windows
+gh release create vX.Y.Z -R behkha/rah --target $(git rev-parse HEAD) dist/Rah.dmg /tmp/rah-windows/Rah-Setup.exe
+```
+4. Download both from the links in the README, without signing in, and compare their checksums.
 
 Not covered anywhere: a real change of operator, sleep and wake, IPv6-only networks, Windows 11 itself (the test machine is
 Windows Server). Say "not verified" for those unless the owner tried them.

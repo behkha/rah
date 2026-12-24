@@ -113,7 +113,8 @@ func InstallHelper(args ...string) error {
 		"set -e",
 		"mkdir -p /Library/PrivilegedHelperTools",
 		"launchctl bootout system/" + helperLabel + " 2>/dev/null || true",
-		"cp -f " + q(self) + " " + q(helperPath+".new"),
+		// cat, not cp: a copy keeps the mark of a downloaded file, and the system may hold back a helper that carries it
+		"cat " + q(self) + " > " + q(helperPath+".new"),
 		"chown root:wheel " + q(helperPath+".new"),
 		// the file could have been exchanged while the question was on screen
 		"[ \"$(/usr/bin/shasum -a 256 " + q(helperPath+".new") + " | cut -d' ' -f1)\" = " + hash + " ] || { rm -f " + q(helperPath+".new") + "; exit 1; }",

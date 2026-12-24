@@ -1,7 +1,69 @@
 # Rah
 
-A small desktop app for macOS and Windows 11. It works out which operator the computer is on, tries a person's own
-proxy configs with every setting that fits them on that line, connects with the best and remembers it for next time.
+Rah connects a Mac or a Windows 11 computer through your own proxy configs. It sees which operator you are on, tries every
+config with the settings that suit it there, connects with the fastest and remembers it. On another network it does the
+same again by itself.
+
+![Rah connected on Irancell, and its list of configs with speeds. The configs are examples.](docs/window.png)
+
+Rah comes without a server. You need a config link (`vless`, `vmess`, `trojan`, `hysteria2` or `ss`) or the `https://`
+address of a subscription, from a server of your own or from someone who shares theirs with you.
+
+## Download
+
+| | |
+|---|---|
+| **Windows 11** | [Rah-Setup.exe](https://github.com/behkha/rah/releases/latest/download/Rah-Setup.exe) |
+| **Mac**, macOS 13 or later, Apple or Intel chip | [Rah.dmg](https://github.com/behkha/rah/releases/latest/download/Rah.dmg) |
+
+Rah has no paid Apple or Microsoft signature, so both systems warn you the first time.
+
+### Windows
+
+1. Open `Rah-Setup.exe`. If a blue window says that Windows protected your PC, click **More info**, then **Run anyway**.
+2. Say yes when Windows asks for permission. Rah opens at the end.
+
+On some computers Smart App Control blocks every app without a signature and has no "Run anyway". Rah runs there only with
+Smart App Control turned off (Windows Security, App & browser control), which removes that protection for all apps.
+
+### Mac
+
+1. Open `Rah.dmg` and drag Rah to Applications.
+2. Open Rah from Applications. macOS says it cannot check the app: click **Done**.
+3. Open System Settings, Privacy & Security, scroll down and click **Open Anyway**. The button is there for about an hour.
+   Enter your password and open Rah.
+
+## First connection
+
+1. Turn off any other VPN app.
+2. Click **Add configs** and paste your links, all at once if you like.
+3. Click **Connect**. On a Mac, macOS asks for your password once, so that Rah can cover the whole computer.
+
+Rah goes online with the first config that gets through and looks for a faster one while you use it. That takes a few
+minutes and downloads test files, so think twice on expensive mobile data; **Stop looking** ends it.
+
+Closing the window leaves the connection on. Rah stays in the menu bar on a Mac and by the clock on Windows.
+
+## Good to know
+
+- Iranian sites skip the tunnel. You can change that in the settings.
+- Your links stay on your computer. Rah has no account and collects nothing. To measure speed it uses public test files
+  from Cloudflare, CacheFly, Google, kernel.org and Mozilla, through your configs.
+- A config link works like a password. Never post one, not even in an issue here.
+- An update is a new download, installed over the old one. Your configs stay.
+
+## Remove it
+
+**Windows:** Settings, Apps, Rah, Uninstall. Your links stay in `%APPDATA%\Rah` until you delete that folder.
+
+**Mac:** disconnect, run this in Terminal to remove the part that covers the whole computer, then quit Rah and move it
+to the Trash. Your links stay in `~/Library/Application Support/Rah` until you delete that folder.
+
+```bash
+/Applications/Rah.app/Contents/MacOS/Rah remove-helper
+```
+
+## Code
 
 - `engine/` everything but the window. Xray-core is built in as a library.
   - `link.go`, `setup.go`, `outbound.go`: what a link says, which settings to try on it, what the core gets.
@@ -13,13 +75,16 @@ proxy configs with every setting that fits them on that line, connects with the 
 - `ui/` the window: plain HTML, CSS and JavaScript, no build step.
 - `main.go` window, tray icon, start at login (Wails v3).
 
-Build for this Mac: `build/mac.sh`, result in `dist/Rah.app`. The Windows installer is built and tried out by
-`.github/workflows/windows.yml` on every push; `build/test/drive.mjs` is the test, `cmd/farend` its throwaway server.
+Build for this Mac: `build/mac.sh`, result in `dist/Rah.app`. For every Mac, with the disk image: `build/mac.sh release`.
+The Windows installer is built and tried out by `.github/workflows/windows.yml` on every push; `build/test/drive.mjs` is
+the test, `cmd/farend` its throwaway server. After a change to `go.mod` run `build/licenses.sh`.
 
-How to check a change: `.claude/skills/verify/SKILL.md`.
+How to check a change and how to release: `.claude/skills/verify/SKILL.md`.
 
-A `configs.txt` beside the app (Mac) or beside the installer (Windows) is taken in at the first start.
-Never commit one: links contain private keys.
+A `configs.txt` beside the app (Mac) or beside the installer (Windows) is taken in at the first start. Never commit one.
 
-Uses Xray-core (MPL-2.0), Wails (MIT), Wintun (its own licence, in the installer), qrcode-generator (MIT) and the
-IP-to-operator table of iptoasn.com (public domain).
+## Licence
+
+[MIT](LICENSE). Rah uses Xray-core (MPL-2.0), Wails (MIT), Wintun (its own licence, in the installer), qrcode-generator
+(MIT) and the IP-to-operator table of iptoasn.com (public domain). All of them, with their licences:
+[THIRD-PARTY-LICENSES.txt](THIRD-PARTY-LICENSES.txt).
