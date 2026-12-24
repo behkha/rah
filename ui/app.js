@@ -6,6 +6,7 @@ const el = (tag, cls, ...kids) => { const e = document.createElement(tag); if (c
 const icon = name => { const s = document.createElementNS("http://www.w3.org/2000/svg", "svg"), u = document.createElementNS("http://www.w3.org/2000/svg", "use"); s.setAttribute("class", "ic"); s.setAttribute("aria-hidden", "true"); u.setAttribute("href", `#${name}-i`); s.append(u); return s; };
 const button = (cls, text, run) => { const b = el("button", cls, text); b.onclick = run; return b; };
 const text = (id, t) => { if ($(id).textContent !== t) $(id).textContent = t; };
+const big = (id, t) => { text(id, t); $(id).classList.toggle("long", t.length > 11); };
 const use = (id, name) => $(id).setAttribute("href", `#${name}-i`);
 
 let S = null, page = "home", back = [], opened = "", silentOpen = false, netKey = "", adding = false, noteTimer = 0;
@@ -49,8 +50,7 @@ function home() {
   const dead = S.phase === "noline" || S.phase === "local"; // whose line it is cannot be found out then
   text("place", !S.line && dead ? "" : n?.place || (n && !n.known && !none ? "First time here" : { wifi: "Wi-Fi", cable: "Cable", mobile: "Phone" }[kind] ?? ""));
   const name = !S.line && dead ? "No network" : n?.name ?? (dead ? "New network" : "…");
-  text("name", name);
-  $("name").classList.toggle("long", name.length > 11);
+  big("name", name);
   const line = lineName[kind] ?? "this line";
   const [ic, words, label, mic, cmd] = {
     on: ["ok", "Connected", "Disconnect", "pow", "disconnect"],
@@ -74,7 +74,7 @@ function home() {
   fact("down", has ? speed(w.down) : "", "Mbit/s"); fact("up", has ? speed(w.up) : "", "Mbit/s"); fact("open", has ? secs(w.open) : "", "s");
   const passed = S.find?.rows.filter(r => !["waiting", "trying", "silent"].includes(r.state)).length;
   text("cfg", w?.name ?? (S.phase === "connecting" && S.find ? `${passed} of ${S.find.rows.length} passed so far` : none ? "" : `${S.configs.length} configs`));
-  $("toconfigs").hidden = none; $("facts").hidden = none;
+  $("toconfigs").parentNode.hidden = none; $("facts").hidden = none; $("tophone").hidden = !w;
 
   const waits = S.want && (S.phase === "noline" || S.phase === "local");
   const note = S.note
@@ -105,6 +105,7 @@ $("find").onclick = () => act(S.find ? "stopfind" : "find");
 $("noteoff").onclick = () => act("dismiss");
 $("noteact").onclick = e => { const d = e.currentTarget.dataset.do; d === "add" ? go("add") : d === "whole" ? act("whole", { on: true }) : act(d); };
 $("toconfigs").onclick = () => go("configs");
+$("tophone").onclick = () => phone(S.now.config, S.now.name);
 
 // ---- configs ----
 function configs() {
@@ -119,7 +120,7 @@ function configs() {
     if (opened === c.key && c.setup) rows.push(el("p", "how", c.setup));
     if (opened === c.key) rows.push(el("div", "acts",
       c.pinned ? button("sbtn", "Use the best one", () => act("best")) : button("sbtn", "Always use here", () => { act("use", { key: c.key }); go("home"); }),
-      button("sbtn", "Send to phone", () => phone(c)), button("sbtn", "Remove", () => { opened = ""; act("remove", { key: c.key }); })));
+      button("sbtn", "Send to phone", () => phone(c.key, c.name)), button("sbtn", "Remove", () => { opened = ""; act("remove", { key: c.key }); })));
   };
   live.forEach(line);
   if (silent.length) {
@@ -168,11 +169,11 @@ $("doadd").onclick = async () => {
 
 // ---- phone ----
 let phoneLink = "";
-async function phone(c) {
-  const r = await call("/api/do", { do: "phone", key: c.key });
+async function phone(key, name) {
+  const r = await call("/api/do", { do: "phone", key });
   if (r.error) return;
   phoneLink = r.text;
-  text("phonename", c.name);
+  big("phonename", r.network ?? name); text("phonecfg", r.network ? name : "");
   qrcode.stringToBytes = qrcode.stringToBytesFuncs["UTF-8"];
   const q = qrcode(0, "L"); q.addData(phoneLink); q.make();
   $("qr").innerHTML = q.createSvgTag({ scalable: true, margin: 0 }); // drawn by the library from the link, no page text in it

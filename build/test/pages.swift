@@ -4,8 +4,8 @@
 //   RAH_DATA=<folder with a state.json> Rah serve &          (a copy of real results fills the pages)
 //   swiftc -o /tmp/rah-pages build/test/pages.swift && /tmp/rah-pages <folder for pictures> [light]
 //
-// room is what is left between the lowest part and the window's edge: 20, on the first page 0. wide lists parts that
-// stick out at the sides: none.
+// room is what is left between the lowest part and the window's edge: 20, on the first page and the one with the code 0.
+// wide lists parts that stick out at the sides: none.
 import Cocoa
 import WebKit
 
@@ -24,6 +24,7 @@ func row(_ words: String) -> String { "[...document.querySelectorAll('#sets .row
 // What to do, then the name of the picture to take, if any.
 let steps: [(String, String?)] = [
   ("", "home"),
+  (press("#tophone"), "phone"), (press("#back"), nil),
   (press("#toconfigs"), nil), ("document.querySelectorAll('#list .cf')[1]?.click()", "configs"),
   (press("#toadd"), "add"), (press("#back"), nil), (press("#back"), nil),
   (press("#gear"), "settings"),

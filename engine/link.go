@@ -320,16 +320,16 @@ func (l *Link) Label() string {
 }
 
 // ForOtherApps is the link's text for one route, with its settings, to use in another app. What a link cannot carry
-// (fragment, mux) is said beside it.
+// (mux, and in a vmess link the fragment) is said beside it.
 func (r Route) ForOtherApps(name string) string {
 	l, addr := r.Link, r.addr()
 	port := first2(r.Setup.Port, l.Port)
-	host := l.host
+	host, sni := l.host, l.serverName()
 	switch r.Setup.Name {
 	case NamePort:
 		host = joinHostPort(l.domain(), port)
 	case NameCase:
-		host = mixCase(l.hostHeader())
+		host, sni = mixCase(l.hostHeader()), mixCase(sni)
 	}
 	if l.Protocol == "vmess" {
 		body, _, _ := strings.Cut(l.Raw[len("vmess://"):], "#")
@@ -340,7 +340,7 @@ func (r Route) ForOtherApps(name string) string {
 		}
 		j["add"], j["port"], j["ps"], j["host"] = addr, strconv.Itoa(port), name, first(host, l.domain())
 		if l.Security == "tls" {
-			j["sni"], j["fp"] = l.serverName(), first(r.Setup.Look, l.fp)
+			j["sni"], j["fp"] = sni, r.look()
 		}
 		out, _ := json.Marshal(j)
 		return "vmess://" + base64.StdEncoding.EncodeToString(out)
@@ -360,11 +360,7 @@ func (r Route) ForOtherApps(name string) string {
 			put("host", first(host, l.domain()))
 		}
 		if l.Security == "tls" {
-			name := l.serverName()
-			if r.Setup.Name == NameCase {
-				name = mixCase(name)
-			}
-			put("sni", name)
+			put("sni", sni)
 			if r.Setup.H3 {
 				put("alpn", "h3")
 			}
@@ -372,8 +368,20 @@ func (r Route) ForOtherApps(name string) string {
 				put("ech", r.ECH)
 			}
 		}
-		put("fp", r.Setup.Look)
+		if l.Security != "none" && !r.Setup.H3 {
+			put("fp", r.look())
+		}
 		put("mode", r.Setup.Mode)
+		if m := r.Setup.xmux(); m != nil && l.Network == "xhttp" {
+			e := l.safeExtra()
+			e["xmux"] = m
+			b, _ := json.Marshal(e)
+			put("extra", string(b))
+		}
+		if m := r.mask(); m != nil {
+			b, _ := json.Marshal(m)
+			put("fm", string(b))
+		}
 	}
 	u.RawQuery = strings.ReplaceAll(q.Encode(), "+", "%20")
 	u.Host = joinHostPort(addr, port)

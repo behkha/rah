@@ -20,6 +20,18 @@ type Route struct {
 
 func (r Route) addr() string { return first(r.Addr, r.Link.Address) }
 
+// look is the browser the hello imitates.
+func (r Route) look() string { return first(r.Setup.Look, r.Link.fp, "chrome") }
+
+// mask cuts up the TLS hello, nil where it leaves whole or there is none.
+func (r Route) mask() obj {
+	f := r.Setup.fragment()
+	if f == nil || r.Link.Security == "none" || r.Setup.H3 || r.Link.Network == "hysteria" {
+		return nil
+	}
+	return obj{"tcp": []obj{{"type": "fragment", "settings": f}}}
+}
+
 // outbound builds what the core needs to dial the route, bound to iface (empty: no binding).
 func (r Route) outbound(tag, iface string) obj {
 	l, addr := r.Link, r.addr()
@@ -93,8 +105,8 @@ func (r Route) outbound(tag, iface string) obj {
 			x["mode"] = m
 		}
 		e := l.safeExtra()
-		if r.Setup.Pool > 0 {
-			e["xmux"] = obj{"maxConnections": r.Setup.Pool, "hMaxRequestTimes": "600-900", "hMaxReusableSecs": "1800-3000"}
+		if m := r.Setup.xmux(); m != nil {
+			e["xmux"] = m
 		}
 		if len(e) > 0 {
 			x["extra"] = e
@@ -102,14 +114,13 @@ func (r Route) outbound(tag, iface string) obj {
 		stream["xhttpSettings"] = x
 	}
 
-	fp := first(r.Setup.Look, l.fp, "chrome")
 	switch l.Security {
 	case "tls":
 		name := l.serverName()
 		if r.Setup.Name == NameCase {
 			name = mixCase(name)
 		}
-		t := obj{"serverName": name, "fingerprint": fp}
+		t := obj{"serverName": name, "fingerprint": r.look()}
 		if l.Network == "hysteria" || r.Setup.H3 {
 			t = obj{"serverName": name, "alpn": []string{"h3"}}
 		} else if l.alpn != "" {
@@ -123,11 +134,11 @@ func (r Route) outbound(tag, iface string) obj {
 		}
 		stream["tlsSettings"] = t
 	case "reality":
-		stream["realitySettings"] = obj{"serverName": l.serverName(), "fingerprint": fp, "publicKey": l.publicKey,
+		stream["realitySettings"] = obj{"serverName": l.serverName(), "fingerprint": r.look(), "publicKey": l.publicKey,
 			"shortId": l.shortID, "spiderX": l.spider(), "mldsa65Verify": l.mldsa}
 	}
-	if f := r.Setup.fragment(); f != nil && l.Security != "none" && !r.Setup.H3 && l.Network != "hysteria" {
-		stream["finalmask"] = obj{"tcp": []obj{{"type": "fragment", "settings": f}}}
+	if m := r.mask(); m != nil {
+		stream["finalmask"] = m
 	}
 	return out
 }

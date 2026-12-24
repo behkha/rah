@@ -43,10 +43,11 @@ const (
 	NameECH  = "ech"  // encrypted, with a key Cloudflare publishes
 )
 
+// fragment is how the hello is cut up, nil for whole. Every value is text: V2Box drops all of it over a single number.
 func (s Setup) fragment() map[string]any {
 	switch s.Hello {
 	case HelloSplit:
-		return map[string]any{"packets": "tlshello", "length": "100-200", "delay": 0}
+		return map[string]any{"packets": "tlshello", "length": "100-200", "delay": "0"}
 	case HelloPieces:
 		return map[string]any{"packets": "tlshello", "length": "100-200", "delay": "1-3"}
 	case HelloSlow:
@@ -55,6 +56,14 @@ func (s Setup) fragment() map[string]any {
 		return map[string]any{"packets": "1-1", "length": "100-200", "delay": "1-2"}
 	}
 	return nil
+}
+
+// xmux is how XHTTP shares its connections, nil for the core's own way.
+func (s Setup) xmux() map[string]any {
+	if s.Pool == 0 {
+		return nil
+	}
+	return map[string]any{"maxConnections": s.Pool, "hMaxRequestTimes": "600-900", "hMaxReusableSecs": "1800-3000"}
 }
 
 // Words describes the setup for someone who knows the terms.

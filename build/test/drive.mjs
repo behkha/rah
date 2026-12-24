@@ -64,6 +64,10 @@ try {
   s = await until(s => s.checked && !s.find, 240);
   check("the search ends with a ranking", !!s && s.configs.some(c => c.down > 0), s && s.configs.map(c => `${c.name} ${c.state} ${Math.round(c.down)}/${Math.round(c.up)} ${c.setup ?? ""}`).join("; "));
   check("still connected after the search", s?.phase === "on");
+  await press("#tophone"); await sleep(600); await shot("3-phone");
+  const [hidden, drawn, net, cfg] = await js("[document.querySelector('#phone').hidden, !!document.querySelector('#qr svg'), document.querySelector('#phonename').textContent, document.querySelector('#phonecfg').textContent]");
+  check("the code for a phone names the network and the config", !hidden && drawn && net === s?.network?.name && s.configs.some(c => c.name === cfg), `${net}, ${cfg}`);
+  await press("#back"); await sleep(300);
   await press("#toconfigs"); await sleep(600); await shot("3-configs"); await press("#back");
   await sleep(300); await press("#gear"); await sleep(600); await shot("4-settings");
   await js(`[...document.querySelectorAll('#sets .row')].find(r=>r.textContent.startsWith('DNS')).click()`); await sleep(400); await shot("5-dns");

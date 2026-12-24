@@ -48,6 +48,9 @@ Closing the window leaves the connection on. Rah stays in the menu bar on a Mac 
 
 ## Good to know
 
+- For your phone, click the code sign beside the config’s name and scan the code with the phone’s own app, V2Box 10.2 on an
+  iPhone for example. It holds the config with everything Rah found for this network, so use it on the same network and scan
+  a new one on another.
 - Iranian sites skip the tunnel. You can change that in the settings.
 - Your links stay on your computer. Rah has no account and collects nothing.
 - Rah asks Cloudflare for your public address to see which operator you are on, and public DNS servers for names. Speed is

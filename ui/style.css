@@ -67,6 +67,9 @@ button:disabled { opacity: .45; }
 .foot { display: flex; align-items: center; justify-content: space-between; min-height: 40px; color: var(--k2); }
 .sbtn { min-height: 32px; padding: 0 14px; border-radius: var(--rf); background: var(--i); color: var(--k); font-weight: 500; white-space: nowrap; flex: none; }
 .sbtn:hover { background: color-mix(in oklab, var(--i) 88%, var(--k)); }
+.both { position: relative; } .both .v, #phone .v { flex: none; } /* a long name gives way */
+.both .v::after { content: ""; position: absolute; inset: 0; } /* the whole line opens the list */
+.sq { position: relative; z-index: 1; width: 32px; padding: 0; display: grid; place-items: center; }
 .note { display: flex; align-items: center; gap: 10px; min-height: 40px; margin: 0 -10px; padding: 6px 6px 6px 12px; border-radius: var(--rs); background: var(--b); }
 .note.warn { background: var(--wait-t); color: var(--wait-k); }
 .note span { flex: 1; }
@@ -99,8 +102,9 @@ textarea { height: 150px; flex: none; resize: none; line-height: 1.6; font-size:
 #found .row > span:last-child { white-space: normal; padding: 8px 0; }
 .wide { height: 44px; width: 100%; margin-top: auto; flex: none; }
 .tbtn { align-self: center; min-height: 32px; padding: 0 12px; color: var(--bad); }
-.qr { background: #fff; border-radius: var(--r); padding: 16px; align-self: center; width: 300px; height: 300px; } .qr svg { width: 100%; height: 100%; display: block; }
-#phone p { margin: 0; user-select: text; -webkit-user-select: text; }
+.tile { margin-top: auto; padding: 18px; background: #fff; border-radius: 10px; } .windows .tile { border-radius: 4px; } .tile svg { width: 100%; display: block; }
+#phonename { padding-bottom: 4px; overflow: hidden; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
+#phone .lo { gap: 0; } #phonehint { margin: 0; color: var(--k2); user-select: text; -webkit-user-select: text; }
 #sets { display: grid; gap: 22px; align-content: start; flex: 1; margin: 0 -10px; padding: 0 10px; }
 #sets h3 { margin: 0 0 8px; font-size: 15px; font-weight: 500; }
 .sw { width: 18px; height: 18px; border-radius: 6px; background: var(--c); flex: none; }

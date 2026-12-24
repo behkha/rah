@@ -52,6 +52,17 @@ go build -o /tmp/rah-dev . && mkdir -p /tmp/rah-data && RAH_DATA=/tmp/rah-data /
   things out differently: 26 px of a page were once off the window there and nowhere else.
 - For full pages copy the owner's `state.json` into that folder and delete it afterwards: it holds the links.
 
+### The code for a phone
+After a change to `ForOtherApps`, `fragment` or `xmux`: V2Box on the Mac reads a link the way it does on the iPhone.
+```bash
+python3 build/test/hello.py 41001 &
+open -g -b hossin.asaadi.V2Box 'vless://…@127.0.0.1:41001?…'
+```
+- Only a made-up link that leads to this computer, never one of the owner's. V2Box tests a new config by itself: do not
+  connect, and delete it afterwards.
+- 12 to 14 pieces of 100 to 200 bytes: V2Box took the fragment from `fm`. One piece: it dropped it, which it does without a
+  word when a value in `fm` is a number instead of text.
+
 ## 5. The Mac
 The owner's internet drops for a few seconds, so say so first.
 ```bash

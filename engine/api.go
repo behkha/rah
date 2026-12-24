@@ -170,7 +170,9 @@ type Answer struct {
 	Known int       `json:"known"`
 	Subs  int       `json:"subs"`
 	Bad   []BadLine `json:"bad,omitempty"`
-	// Fragment is what to set in another app when the route needs a split hello, which a link cannot carry.
+	// Network is the name of the network a phone link was made for, if the config has passed on it.
+	Network string `json:"network,omitempty"`
+	// Fragment is what to set in another app when the route needs a split hello and the link cannot say so.
 	Fragment string `json:"fragment,omitempty"`
 	Mux      int    `json:"mux,omitempty"`
 }
@@ -269,24 +271,26 @@ func (a *App) Do(ctx context.Context, q Ask) (r Answer) {
 	return
 }
 
+// forPhone is a config the way it works here, for a phone on the same network.
 func (a *App) forPhone(ctx context.Context, key string) Answer {
 	a.mu.Lock()
-	c := a.config(key)
-	n, _ := a.store.network(a.id.Key)
+	c, id, now := a.config(key), a.id, a.now
 	a.mu.Unlock()
 	if c == nil {
 		return Answer{Error: "This config is gone."}
 	}
-	p := Pick{Config: key}
-	for _, x := range n.Picks {
-		if x.Config == key {
-			p = x
-			break
-		}
+	n, _ := a.store.network(id.Key)
+	picks := n.Picks
+	if now != nil { // the running route may be on another address than the best one
+		picks = append([]Pick{*now}, picks...)
+	}
+	p, out := Pick{Config: key}, Answer{}
+	if i := slices.IndexFunc(picks, func(x Pick) bool { return x.Config == key }); i >= 0 {
+		p, out.Network = picks[i], first(n.Name, id.Name)
 	}
 	r, _ := a.route(ctx, p)
-	out := Answer{Text: r.ForOtherApps(c.Name), Mux: r.Setup.Mux}
-	if f := r.Setup.fragment(); f != nil {
+	out.Text, out.Mux = r.ForOtherApps(strings.TrimSpace(out.Network+" "+c.Name)), r.Setup.Mux // a phone lists all networks' configs together
+	if f := r.Setup.fragment(); f != nil && c.Link.Protocol == "vmess" {
 		out.Fragment = fmt.Sprintf("%v, length %v, interval %v", f["packets"], f["length"], f["delay"])
 	}
 	return out

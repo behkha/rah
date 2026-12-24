@@ -30,7 +30,7 @@
       <div><dd id="open"></dd><dt>to open a page</dt></div>
     </dl>
     <div>
-      <button class="row" id="toconfigs"><span id="cfg"></span><span class="v">All configs <svg class="ic"><use href="#chev-i"/></svg></span></button>
+      <div class="row both"><span id="cfg"></span><button class="sbtn sq" id="tophone" title="Send to phone"><svg class="ic"><use href="#qr-i"/></svg></button><button class="v" id="toconfigs">All configs <svg class="ic"><use href="#chev-i"/></svg></button></div>
       <div class="foot" id="foot"><span id="checked"></span><button class="sbtn" id="find"></button></div>
       <div class="note" id="note" role="status" hidden><span id="notetext"></span><button class="sbtn" id="noteact"></button><button class="ib" id="noteoff" aria-label="Dismiss"><svg class="ic"><use href="#off-i"/></svg></button></div>
     </div>
@@ -52,11 +52,12 @@
   <button class="cbtn wide" id="doadd" disabled></button>
 </main>
 
-<main id="phone" class="page sub" hidden>
-  <div class="head"><h2 id="phonename"></h2></div>
-  <div class="qr" id="qr"></div>
-  <p id="phonehint" hidden></p>
-  <button class="cbtn wide" id="copy">Copy link</button>
+<main id="phone" class="page" hidden>
+  <section class="field on"><h1 class="big" id="phonename"></h1><div class="tile" id="qr" role="img" aria-label="QR code"></div></section>
+  <section class="lo">
+    <div class="row"><span id="phonecfg"></span><span class="v"><button class="sbtn" id="copy">Copy link</button></span></div>
+    <p id="phonehint" hidden></p>
+  </section>
 </main>
 
 <main id="settings" class="page sub" hidden>
@@ -94,6 +95,7 @@
   <symbol id="min-i" viewBox="0 0 19 19"><path d="M4 9.5h11"/></symbol>
   <symbol id="dots-i" viewBox="0 0 19 19"><path stroke-width="2.8" d="M4 9.5h.01M9.5 9.5h.01M15 9.5h.01"/></symbol>
   <symbol id="warn-i" viewBox="0 0 19 19"><path d="M9.5 3l7 12.5h-14zM9.5 8v3.6M9.5 13.6v.01"/></symbol>
+  <symbol id="qr-i" viewBox="0 0 19 19"><path d="M3 3h5v5H3zM11 3h5v5h-5zM3 11h5v5H3zM11.2 11.2v.01M15.8 11.2v.01M13.5 13.5v.01M11.2 15.8v.01M15.8 15.8v.01"/></symbol>
   <symbol id="plus-i" viewBox="0 0 19 19"><path d="M9.5 4v11M4 9.5h11"/></symbol>
   <symbol id="again-i" viewBox="0 0 19 19"><path d="M15.5 9.5a6 6 0 1 1-1.9-4.4M15.5 2.8v3.4h-3.4"/></symbol>
 </svg>
