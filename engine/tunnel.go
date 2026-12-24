@@ -3,6 +3,7 @@ package engine
 import (
 	"bytes"
 	"context"
+	"crypto/tls"
 	"encoding/json"
 	"fmt"
 	"net"
@@ -18,6 +19,7 @@ import (
 	_ "github.com/xtls/xray-core/main/distro/all" // every protocol and transport the links can name
 	"github.com/xtls/xray-core/proxy/trojan"
 	vless "github.com/xtls/xray-core/proxy/vless/outbound"
+	xtls "github.com/xtls/xray-core/transport/internet/tls"
 )
 
 type dialFunc func(ctx context.Context, network, addr string) (net.Conn, error)
@@ -154,4 +156,26 @@ func httpClient(dial dialFunc, fresh bool, timeout time.Duration) *http.Client {
 	return &http.Client{Timeout: timeout, Transport: &http.Transport{DialContext: dial, DisableKeepAlives: fresh,
 		TLSHandshakeTimeout: timeout, MaxIdleConnsPerHost: 8, ForceAttemptHTTP2: false},
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+}
+
+// browser is a client that greets sites the way Chrome does. Everything that judges a route asks with it: some lines read
+// along in a config without encryption, let other programs through and drop this greeting, so that no page opens in Chrome.
+func browser(dial dialFunc, fresh bool, timeout time.Duration) *http.Client {
+	c := httpClient(dial, fresh, timeout)
+	c.Transport.(*http.Transport).DialTLSContext = func(ctx context.Context, network, addr string) (net.Conn, error) {
+		raw, err := dial(ctx, network, addr)
+		if err != nil {
+			return nil, err
+		}
+		host, _, _ := net.SplitHostPort(addr)
+		ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+		defer cancel()
+		site := xtls.UClient(raw, &tls.Config{ServerName: host}, xtls.GetFingerprint("chrome")).(*xtls.UConn)
+		if err := site.WebsocketHandshakeContext(ctx); err != nil { // Chrome's greeting for HTTP/1.1, all this client speaks
+			raw.Close()
+			return nil, err
+		}
+		return site, nil
+	}
+	return c
 }

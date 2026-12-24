@@ -118,7 +118,7 @@ func get204(ctx context.Context, c *http.Client) (time.Duration, error) {
 // open asks for n pages one after another, each on a new connection as a browser would for a new site. With a bar it
 // stops at the first page that fails or takes so long that the score cannot come in under the bar any more.
 func open(ctx context.Context, dial dialFunc, n int, timeout time.Duration, bar float64, m *Measure) {
-	c := httpClient(dial, true, timeout)
+	c := browser(dial, true, timeout)
 	var times []float64
 	for range n {
 		if ctx.Err() != nil {
@@ -163,7 +163,7 @@ func download(ctx context.Context, dial dialFunc, limit int64, dur time.Duration
 	ctx, cancel := context.WithTimeout(ctx, dur+6*time.Second)
 	defer cancel()
 	const streams = 3
-	c := httpClient(dial, true, 0)
+	c := browser(dial, true, 0)
 	var total atomic.Int64
 	var start, end atomic.Int64
 	var wg sync.WaitGroup
@@ -266,7 +266,7 @@ func (b *endingBody) Close() error { defer b.cancel(); return b.ReadCloser.Close
 // batch takes long enough to mean something, so a slow line is not kept busy for minutes. The last batch is the largest:
 // a small one measures the distance to the far end, not the line.
 func upload(ctx context.Context, dial dialFunc, limit int64, dur time.Duration) float64 {
-	c := httpClient(dial, false, 0)
+	c := browser(dial, false, 0)
 	defer c.CloseIdleConnections()
 	rate, size := 0.0, int64(100_000)
 	for {
@@ -329,7 +329,7 @@ func steady(whole context.Context, dial dialFunc, secs int, m *Measure) {
 	defer cancel()
 	var got atomic.Int64
 	go func() {
-		c := httpClient(dial, true, 0)
+		c := browser(dial, true, 0)
 		buf := make([]byte, 32<<10)
 		for ctx.Err() == nil {
 			body := fetch(ctx, c, 0, 25*megabyte)
@@ -353,7 +353,7 @@ func steady(whole context.Context, dial dialFunc, secs int, m *Measure) {
 			body.Close()
 		}
 	}()
-	c := httpClient(dial, true, 4*time.Second)
+	c := browser(dial, true, 4*time.Second)
 	var mu sync.Mutex
 	var wg sync.WaitGroup
 	tick := time.NewTicker(time.Second)

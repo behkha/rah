@@ -352,7 +352,7 @@ func (s *search) knock(ctx context.Context, r Route) (m Measure) {
 		return
 	}
 	defer t.Close()
-	c := httpClient(t.Dial, true, 6*time.Second)
+	c := browser(t.Dial, true, 6*time.Second)
 	for i := range 2 {
 		m.Tries++
 		d, err := get204(ctx, c)
@@ -480,7 +480,7 @@ func (s *search) compare(ctx context.Context, trials []*trial, progress func(par
 				m.Down = download(ctx, dial, down, 2*time.Second) // once more: the far end may have hiccuped, not the route
 			}
 			if m.Down > 0 && (t.bar == 0 || m.least() < t.bar) {
-				m.Up, _ = send(ctx, httpClient(dial, true, 0), up, 3*time.Second)
+				m.Up, _ = send(ctx, browser(dial, true, 0), up, 3*time.Second)
 			}
 		})
 	})

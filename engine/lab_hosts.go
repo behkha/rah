@@ -30,7 +30,7 @@ func LabHosts(text string) {
 	}
 	defer t.Close()
 	ctx := context.Background()
-	c := httpClient(t.Dial, true, 0)
+	c := browser(t.Dial, true, 0)
 	try := func(name string, get func() io.ReadCloser) {
 		t0 := time.Now()
 		body := get()

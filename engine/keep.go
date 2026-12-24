@@ -7,12 +7,13 @@ import (
 	"math"
 	"net"
 	"net/http"
-	"net/url"
 	"slices"
 	"strconv"
 	"strings"
 	"sync"
 	"time"
+
+	"golang.org/x/net/proxy"
 )
 
 const (
@@ -254,7 +255,7 @@ func knockOnce(ctx context.Context, r Route, iface string) bool {
 	defer t.Close()
 	ctx, cancel := context.WithTimeout(ctx, 7*time.Second)
 	defer cancel()
-	_, err = get204(ctx, httpClient(t.Dial, true, 6*time.Second))
+	_, err = get204(ctx, browser(t.Dial, true, 6*time.Second))
 	return err == nil
 }
 
@@ -590,8 +591,8 @@ func (c *conn) page(ctx context.Context, limit time.Duration) (time.Duration, er
 }
 
 func throughPort(port int, limit time.Duration) *http.Client {
-	u := &url.URL{Scheme: "socks5", Host: net.JoinHostPort("127.0.0.1", strconv.Itoa(port))}
-	return &http.Client{Timeout: limit, Transport: &http.Transport{Proxy: http.ProxyURL(u), DisableKeepAlives: true}}
+	d, _ := proxy.SOCKS5("tcp", net.JoinHostPort("127.0.0.1", strconv.Itoa(port)), nil, nil)
+	return browser(d.(proxy.ContextDialer).DialContext, true, limit)
 }
 
 // freePort keeps the port used last when it is free: programs set up by hand then stay right.
