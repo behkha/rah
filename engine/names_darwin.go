@@ -22,7 +22,7 @@ func useNameServer(card string) (undo func(), err error) {
 		time.Sleep(200 * time.Millisecond)
 	}
 	if err != nil {
-		addr = "172.19.0.1" // the pair for traffic. A lookup can get lost there now and then, but names work
+		addr = "172.19.0.1" // the pair for traffic. There only ownWay keeps lookups from getting lost
 		note("helper: names share the address of all other traffic: %v", err)
 	}
 	err = scutil("d.init", "d.add ServerAddresses * "+addr, "d.add SupplementalMatchDomains * \"\"", "d.add SearchOrder # 1", "set "+dnsKey)
