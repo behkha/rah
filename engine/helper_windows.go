@@ -33,7 +33,24 @@ const pipeRights = 0x12019b
 func dialHelper() (net.Conn, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
-	return winio.DialPipeAccess(ctx, helperPipe, pipeRights)
+	c, err := winio.DialPipeAccess(ctx, helperPipe, pipeRights)
+	if err == nil && !systemOwns(c) {
+		c.Close()
+		return nil, errNoHelper
+	}
+	return c, err
+}
+
+// systemOwns asks Windows whose pipe it is, as peerGate asks macOS who is calling. A config must reach the system's
+// helper and nobody else, and pipeRights see to that only while it runs. What the system account makes belongs to the
+// administrators, or to itself if it says so. A program without their rights can make nothing that belongs to either.
+func systemOwns(c net.Conn) bool {
+	sd, err := windows.GetSecurityInfo(windows.Handle(c.(interface{ Fd() uintptr }).Fd()), windows.SE_KERNEL_OBJECT, windows.OWNER_SECURITY_INFORMATION)
+	if err != nil {
+		return false
+	}
+	owner, _, err := sd.Owner()
+	return err == nil && (owner.IsWellKnown(windows.WinLocalSystemSid) || owner.IsWellKnown(windows.WinBuiltinAdministratorsSid))
 }
 
 func helperInstalled() bool {
