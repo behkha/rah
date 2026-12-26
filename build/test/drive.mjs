@@ -1,6 +1,7 @@
 // Drives the installed app through its own window, over the browser debugging port, and checks what the computer does.
 import { execFileSync, spawnSync } from "node:child_process";
-import { readFileSync, writeFileSync, existsSync } from "node:fs";
+import { randomBytes } from "node:crypto";
+import { readFileSync, writeFileSync, existsSync, rmSync } from "node:fs";
 const dir = process.argv[2], out = [];
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 const ps = c => { const r = spawnSync("powershell", ["-NoProfile", "-Command", c], { encoding: "utf8" }); return (r.stdout + r.stderr).trim(); };
@@ -33,6 +34,8 @@ const card = () => ps("(Get-NetAdapter -Name Rah -ErrorAction SilentlyContinue).
 try {
   check("installed files", ["Rah.exe", "wintun.dll", "Uninstall.exe"].every(f => existsSync(`C:/Program Files/Rah/${f}`)));
   check("helper service runs", /Running/.test(ps("(Get-Service RahHelper).Status")), ps("(Get-Service RahHelper).Status"));
+  const owner = ps("$p = New-Object IO.Pipes.NamedPipeClientStream '.', 'rah-helper', ([IO.Pipes.PipeAccessRights]'ReadWrite, Synchronize'), ([IO.Pipes.PipeOptions]::None), ([Security.Principal.TokenImpersonationLevel]::Anonymous), ([IO.HandleInheritability]::None); $p.Connect(5000); $p.GetAccessControl().GetOwner([Security.Principal.NTAccount]).Value");
+  check("and its pipe belongs to the system or the administrators", /^(NT AUTHORITY\\SYSTEM|BUILTIN\\Administrators)$/.test(owner), owner);
   start(); await sleep(6000); screen("0-desktop");
   const alive = ps("Get-Process Rah,msedgewebview2 -ErrorAction SilentlyContinue | Group-Object Name | ForEach-Object { $_.Name + ' ' + $_.Count }");
   check("the app stays open", /Rah 2/.test(alive), alive); // the helper is one of the two
@@ -115,6 +118,42 @@ try {
   await press("#main"); await until(s => s.phase === "off", 30); await sleep(800);
   check("and is off after disconnecting", /^0/.test(reg()), reg());
   await js(`fetch("/api/do",{method:"POST",headers:{"X-Rah":"1","Content-Type":"application/json"},body:JSON.stringify({do:"whole",on:true})}).then(r=>r.json())`);
+
+  // The app must know the system's helper from any other program. While the service is stopped, a program of a second person, with an
+  // account made for this, answers in its place. It would have the pipe belong to the system if Windows let it, and it writes down
+  // what it is asked, without the config.
+  const other = "C:\\Users\\Public\\rah-other", word = "Aa1!" + randomBytes(5).toString("hex");
+  const wants = readFileSync(`${process.env.APPDATA}/Rah/rah.log`, "utf8").match(/wants helper (\d+)/)[1];
+  writeFileSync(`${other}.ps1`, `function say($x) { [IO.File]::AppendAllText('${other}.txt', "$x" + [char]10) }
+  foreach ($owner in 'O:SY', 'O:BA', '') { try {
+    $all = New-Object IO.Pipes.PipeSecurity; $all.SetSecurityDescriptorSddlForm($owner + 'D:(A;;GA;;;WD)', 'Owner, Access')
+    $p = New-Object IO.Pipes.NamedPipeServerStream 'rah-helper', 'InOut', 1, 'Byte', 'None', 0, 0, $all; say 'waits'; break
+  } catch { say $_.Exception.GetBaseException().Message.Trim() } }
+  while ($p) {
+    $p.WaitForConnection(); say 'opened'
+    try {
+      $r = New-Object IO.StreamReader $p; $w = New-Object IO.StreamWriter $p
+      while ($q = $r.ReadLine()) { say ($q | ConvertFrom-Json).cmd; $w.WriteLine('{"version":"${wants}"}'); $w.Flush() }
+    } catch { }
+    $p.Disconnect()
+  }`);
+  const heard = () => existsSync(`${other}.txt`) ? [...new Set(readFileSync(`${other}.txt`, "utf8").trim().split(/\r?\n/))] : [];
+  ps(`Stop-Service RahHelper; net user rah-other ${word} /add`);
+  // The program lives on, so the call that starts it must not wait for its output.
+  spawnSync("powershell", ["-NoProfile", "-Command", `$env:TEMP = $env:TMP = 'C:\\Users\\Public'; $who = New-Object Management.Automation.PSCredential '.\\rah-other', (ConvertTo-SecureString '${word}' -AsPlainText -Force); try { Start-Process powershell -Credential $who -WorkingDirectory C:\\ -WindowStyle Hidden -ArgumentList '-NoProfile -ExecutionPolicy Bypass -File ${other}.ps1' -ErrorAction Stop } catch { Set-Content '${other}.txt' $_ }`], { stdio: "ignore" });
+  for (let i = 0; i < 90 && !heard().includes("waits"); i++) await sleep(500);
+  await press("#main");
+  s = await until(s => s.want && s.phase !== "connecting", 60);
+  const got = heard();
+  check("another program in the helper's place is recognised and gets no config", got.includes("opened") && !got.includes("start"), got.join("; "));
+  check("and browsers are covered meanwhile", s?.phase === "on" && s.covers === "browsers", s?.covers);
+  const back = ps("taskkill /F /FI 'USERNAME eq rah-other'; net user rah-other /delete; Start-Service RahHelper");
+  for (const f of [".ps1", ".txt"]) rmSync(other + f, { force: true });
+  await press("#noteact"); // Cover everything
+  s = await until(s => s.phase === "on" && s.covers === "whole", 60);
+  check("and the whole computer again once the helper is back", !!s, s ? "" : back);
+  await press("#main"); await until(s => s.phase === "off", 30);
+
   await shot("6-end");
   const told = existsSync(`${process.env.APPDATA}/Rah/rah.log`) ? readFileSync(`${process.env.APPDATA}/Rah/rah.log`, "utf8") : "";
   writeFileSync(`${dir}/rah.log`, told);
