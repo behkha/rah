@@ -30,6 +30,28 @@ const until = async (f, secs) => { for (let i = 0; i < secs * 2; i++) { const s 
 const press = sel => js(`document.querySelector(${JSON.stringify(sel)}).click()`);
 const start = () => ps(`$env:RAH_DEBUG_PORT='9333'; (New-Object -ComObject Shell.Application).MinimizeAll(); Start-Process 'C:\\Program Files\\Rah\\Rah.exe'`);
 const card = () => ps("(Get-NetAdapter -Name Rah -ErrorAction SilentlyContinue).Status");
+const rahlog = () => existsSync(`${process.env.APPDATA}/Rah/rah.log`) ? readFileSync(`${process.env.APPDATA}/Rah/rah.log`, "utf8") : "";
+
+// A second person who is signed in, with an account made for this. Their program lets a connection fail in the tunnel, over the
+// app's local port, so that the helper has something to write down. At once it says hello to the helper, first hiding whose program
+// it is and then the way the app does. What the helper answers is the result.
+const them = "C:\\Users\\Public\\rah-second", word = "Aa1!" + randomBytes(5).toString("hex");
+async function second() {
+  rmSync(`${them}.txt`, { force: true });
+  writeFileSync(`${them}.ps1`, `curl.exe -s -m 20 -x http://127.0.0.1:21080 http://224.0.0.1:4711/ | Out-Null
+  $a = foreach ($as in 'Anonymous', 'Identification') { try {
+    $p = New-Object IO.Pipes.NamedPipeClientStream '.', 'rah-helper', ([IO.Pipes.PipeAccessRights]'ReadWrite, Synchronize'), ([IO.Pipes.PipeOptions]::None), ([Security.Principal.TokenImpersonationLevel]$as), ([IO.HandleInheritability]::None)
+    $p.Connect(5000); $w = New-Object IO.StreamWriter $p; $w.WriteLine('{"cmd":"hello"}'); $w.Flush(); (New-Object IO.StreamReader $p).ReadLine()
+  } catch { "$as $_" } }
+  [IO.File]::WriteAllText('${them}.txt', "$a")`);
+  const no = ps(`$env:TEMP = $env:TMP = 'C:\\Users\\Public'; $who = New-Object Management.Automation.PSCredential '.\\rah-second', (ConvertTo-SecureString '${word}' -AsPlainText -Force); try { Start-Process powershell -Credential $who -WorkingDirectory C:\\ -WindowStyle Hidden -ArgumentList '-NoProfile -ExecutionPolicy Bypass -File ${them}.ps1' -ErrorAction Stop } catch { $_.Exception.Message }`);
+  for (let i = 0; i < 90 && !no; i++) {
+    try { const a = readFileSync(`${them}.txt`, "utf8"); if (a) return a.replace(/\d+(\.\d+){3}/g, "<address>"); } catch { }
+    await sleep(500);
+  }
+  return no || "no answer";
+}
+const noLines = a => /\{"version":"\d+"\}$/.test(a) && !a.includes('"log"');
 
 try {
   check("installed files", ["Rah.exe", "wintun.dll", "Uninstall.exe"].every(f => existsSync(`C:/Program Files/Rah/${f}`)));
@@ -72,6 +94,12 @@ try {
   before = log().length;
   const late = clock("216.239.35.4", "[void]$u.Send($q,4,'10.64.0.9',9); Start-Sleep -Milliseconds 500;");
   check("and through the tunnel from a port that another program just used", /^answer/.test(late) && log().slice(before).includes("216.239.35.4:123"), late);
+  // Up to 1.0.2 the helper gave its lines to whoever asked first, and in the log they belong to they were missing.
+  ps(`net user rah-second ${word} /add`);
+  let got = await second();
+  check("a second person signed in gets none of the helper's lines", noLines(got), got);
+  for (let i = 0; i < 40 && !rahlog().includes(":4711"); i++) await sleep(1000);
+  check("and they get into the log of the one who is connected", rahlog().includes(":4711"));
 
   s = await until(s => s.checked && !s.find, 240);
   check("the search ends with a ranking", !!s && s.configs.some(c => c.down > 0), s && s.configs.map(c => `${c.name} ${c.state} ${Math.round(c.down)}/${Math.round(c.up)} ${c.setup ?? ""}`).join("; "));
@@ -103,11 +131,14 @@ try {
   ps("Get-Process Rah | Where-Object SessionId -ne 0 | Stop-Process -Force"); await sleep(5000);
   check("after a crash of the app the tunnel goes away by itself", card() === "", card());
   check("and the internet still works", curl("-o", "NUL", "-w", "%{http_code}", "https://www.wikipedia.org/") === "200");
+  got = await second();
+  check("a second person is not told what became of it", noLines(got), got);
 
   start(); await sleep(2000);
   check("starts again", await attach());
   s = await until(s => s.phase === "on", 90);
   check("and is connected again without being asked", !!s);
+  check("and its log has what the helper wrote about the crash", rahlog().includes("the app went away, tunnel taken down"));
   await js(`fetch("/api/do",{method:"POST",headers:{"X-Rah":"1","Content-Type":"application/json"},body:JSON.stringify({do:"whole",on:false})}).then(r=>r.json())`);
   await sleep(2500); s = await until(s => s.phase === "on", 60);
   const reg = () => ps("$p=Get-ItemProperty 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Internet Settings'; \"$($p.ProxyEnable) $($p.ProxyServer)\"");
@@ -158,15 +189,17 @@ try {
   await press("#main"); await until(s => s.phase === "off", 30);
 
   await shot("6-end");
-  const told = existsSync(`${process.env.APPDATA}/Rah/rah.log`) ? readFileSync(`${process.env.APPDATA}/Rah/rah.log`, "utf8") : "";
+  const told = rahlog();
   writeFileSync(`${dir}/rah.log`, told);
   check("the log tells what happened, the helper's part too", ["asked to connect", "shows on", "helper: start done", "lookups since"].every(t => told.includes(t)), `${told.split("\n").length} lines`);
+  check("and what the helper wrote down before anybody was connected", /helper \d+ starts/.test(told));
   check("no lookup came in from the address of other traffic", told && !told.includes("LOOKUPS CAN GET LOST"));
   const open = told.replace(/edge [\d.]+/g, "").match(/(?<![\d.])(?!10\.|127\.|192\.168\.|169\.254\.|172\.(?:1[6-9]|2\d|3[01])\.|1\.1\.1\.1|8\.8\.8\.8|0\.0\.0\.0)\d+\.\d+\.\d+\.\d+/g);
   check("and holds no link, no ID and nobody's address", told && !/:\/\/|[0-9a-f]{8}-[0-9a-f]{4}-/.test(told) && !open, open);
   ps("Get-Process Rah | Where-Object SessionId -ne 0 | Stop-Process -Force");
 } catch (e) { check("the test itself ran to the end", false, e.stack); }
 
+ps("net user rah-second /delete"); for (const f of [".ps1", ".txt"]) rmSync(them + f, { force: true });
 ps("Start-Process 'C:\\Program Files\\Rah\\Uninstall.exe' -ArgumentList '/S' -Wait"); await sleep(6000);
 check("uninstall removes the service", !/Running|Stopped/.test(ps("(Get-Service RahHelper -ErrorAction SilentlyContinue).Status")));
 check("uninstall removes the program", !existsSync("C:/Program Files/Rah/Rah.exe"));

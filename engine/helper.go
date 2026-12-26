@@ -15,21 +15,21 @@ import (
 const Version = "1.0.2"
 
 // helperVersion changes when the helper's own work changes. Only then is it installed again, which asks for permission.
-const helperVersion = "5"
+const helperVersion = "6"
 
 // The helper is this same program, running with the rights to carry the whole computer's traffic. It listens on a
 // local channel that only people signed in at this computer can open (on the Mac only the one who installed it), and
-// knows four commands. Another program of the same person could still ask for a tunnel of its own while none is up; it
+// knows five commands. Another program of the same person could still ask for a tunnel of its own while none is up; it
 // could as well change the app's stored configs, so that line is not defended here.
 type request struct {
-	Cmd  string `json:"cmd"` // hello, start, swap, stop
+	Cmd  string `json:"cmd"` // hello, begin, start, swap, stop
 	Spec *Spec  `json:"spec,omitempty"`
 }
 
 type reply struct {
 	Error   string    `json:"error,omitempty"`
 	Version string    `json:"version,omitempty"`
-	Log     []logLine `json:"log,omitempty"` // what the helper has to say since the last answer
+	Log     []logLine `json:"log,omitempty"` // what the helper has to say to this person since the last answer
 }
 
 var (
@@ -46,7 +46,7 @@ var stopServing = func() {}
 // serveHelper answers one app at a time. When the app goes away, by quitting or by crashing, the tunnel goes with it,
 // so the computer is never left behind a connection nobody controls.
 func serveHelper(l net.Listener) error {
-	journal.helper = true
+	journal.helper, journal.kept = true, map[string][]logLine{}
 	if self, err := os.Executable(); err == nil {
 		catchCrash(self + ".crash") // only the system can write there
 	}
@@ -70,6 +70,10 @@ func serveHelper(l net.Listener) error {
 		}
 		go func() {
 			defer c.Close()
+			who := caller(c) // the person, not the program: what is said about a crashed app is for its next run
+			if who == "" {
+				return
+			}
 			defer func() {
 				mu.Lock()
 				defer mu.Unlock()
@@ -91,6 +95,12 @@ func serveHelper(l net.Listener) error {
 				mu.Lock()
 				switch {
 				case q.Cmd == "hello":
+				case q.Cmd == "begin":
+					// A start follows. What is nobody's yet goes ahead of it: that may be why the last one brought the helper down,
+					// and the next one may do the same.
+					if live == nil {
+						claim(who)
+					}
 				case live != nil && owner != c:
 					// A running tunnel belongs to the window that started it. Nothing else may move or stop it.
 					err = errors.New("another copy of Rah is connected")
@@ -99,6 +109,7 @@ func serveHelper(l net.Listener) error {
 						live.Stop()
 						live = nil
 					}
+					claim(who)
 					if live, err = StartLive(*q.Spec); err == nil {
 						owner = c
 					}
@@ -117,16 +128,17 @@ func serveHelper(l net.Listener) error {
 					err = errors.New("unknown command")
 				}
 				mu.Unlock()
-				heard.turn(q.Cmd == "stop")
+				heard.turn(q.Cmd == "stop" && err == nil)
 				r := reply{Version: helperVersion}
 				if err != nil {
 					r.Error = err.Error()
-					note("helper: %s failed after %.1f s: %v", q.Cmd, time.Since(t0).Seconds(), err)
-				} else if q.Cmd != "hello" {
-					note("helper: %s done in %.1f s", q.Cmd, time.Since(t0).Seconds())
+					noteFor(who, "helper: %s failed after %.1f s: %v", q.Cmd, time.Since(t0).Seconds(), err)
+				} else if q.Cmd != "hello" && q.Cmd != "begin" {
+					noteFor(who, "helper: %s done in %.1f s", q.Cmd, time.Since(t0).Seconds())
 				}
-				r.Log = fetched()
+				r.Log = fetched(who)
 				if out.Encode(r) != nil {
+					returned(who, r.Log)
 					return
 				}
 			}
@@ -173,7 +185,7 @@ func (h *helperLink) ask(ctx context.Context, q request, limit time.Duration) (r
 		return
 	}
 	for _, e := range r.Log {
-		record(e)
+		record("", e)
 	}
 	if r.Error != "" {
 		err = errors.New(r.Error)
