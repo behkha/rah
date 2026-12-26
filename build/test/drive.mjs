@@ -65,7 +65,12 @@ try {
   // What ports.py does on the Mac: up to 1.0.1 a lookup from such a port was never answered.
   const used = ps(`$u=New-Object System.Net.Sockets.UdpClient 0; $u.Client.ReceiveTimeout=6000; $q=[byte[]](0x12,0x34,1,0,0,1,0,0,0,0,0,0,3,119,119,119,9,119,105,107,105,112,101,100,105,97,3,111,114,103,0,0,1,0,1); [void]$u.Send($q,4,'10.64.0.9',9); Start-Sleep -Milliseconds 500; [void]$u.Send($q,$q.Length,'${names}',53); $e=New-Object System.Net.IPEndPoint([System.Net.IPAddress]::Any,0); try{ $r=$u.Receive([ref]$e); 'answer '+$r.Length }catch{ 'none '+$_ }`);
   check("a name is answered on a port that another program just used", /^answer/.test(used), used);
-  check("UDP goes through as well", /answer/.test(ps(`$u=New-Object System.Net.Sockets.UdpClient; $u.Client.ReceiveTimeout=6000; $q=New-Object byte[] 48; $q[0]=0x1B; [void]$u.Send($q,48,'216.239.35.0',123); $e=New-Object System.Net.IPEndPoint([System.Net.IPAddress]::Any,0); try{ $r=$u.Receive([ref]$e); 'answer '+$r.Length }catch{ 'none '+$_ }`)));
+  const clock = (to, first = "") => ps(`$u=New-Object System.Net.Sockets.UdpClient 0; $u.Client.ReceiveTimeout=6000; $q=New-Object byte[] 48; $q[0]=0x1B; ${first} [void]$u.Send($q,48,'${to}',123); $e=New-Object System.Net.IPEndPoint([System.Net.IPAddress]::Any,0); try{ $r=$u.Receive([ref]$e); 'answer '+$r.Length }catch{ 'none '+$_ }`);
+  check("UDP goes through as well", /answer/.test(clock("216.239.35.0")));
+  // Up to 1.0.2 it left past the tunnel from such a port, the way of the packet before.
+  before = log().length;
+  const late = clock("216.239.35.4", "[void]$u.Send($q,4,'10.64.0.9',9); Start-Sleep -Milliseconds 500;");
+  check("and through the tunnel from a port that another program just used", /^answer/.test(late) && log().slice(before).includes("216.239.35.4:123"), late);
 
   s = await until(s => s.checked && !s.find, 240);
   check("the search ends with a ranking", !!s && s.configs.some(c => c.down > 0), s && s.configs.map(c => `${c.name} ${c.state} ${Math.round(c.down)}/${Math.round(c.up)} ${c.setup ?? ""}`).join("; "));

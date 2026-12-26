@@ -52,6 +52,7 @@ const (
 	// quiet flow for five to ten minutes. With one address for everything, a lookup that got a port from such an old flow
 	// went where that flow goes. It was never answered, however often it was repeated: one site stayed dead until the next
 	// reconnect. From an address of their own lookups cannot meet another program's flow. build/test/ports.py shows it.
+	// ownWay has since taken the cause away for all UDP. The pair stays: lookups then share nothing with other traffic.
 	tunGateway  = "172.19.0.1/30"
 	nameGateway = "172.19.0.5/30"
 )

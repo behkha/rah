@@ -94,11 +94,20 @@ func startCore(cfg obj, r *Route) (inst *core.Instance, err error) {
 			return nil, err
 		}
 	}
+	in := pb.Inbound
+	pb.Inbound = nil
 	inst, err = core.New(pb)
 	if err != nil {
 		return nil, fmt.Errorf("the core did not start: %w", err)
 	}
-	if err := inst.Start(); err != nil {
+	inst.Dispatcher = ownWay{inst.Dispatcher, inst.Router} // before the inbounds, which hand their connections to it
+	for i := 0; i < len(in) && err == nil; i++ {
+		err = core.AddInboundHandler(inst, in[i])
+	}
+	if err == nil {
+		err = inst.Start()
+	}
+	if err != nil {
 		inst.Close()
 		return nil, fmt.Errorf("the core did not start: %w", err)
 	}
