@@ -12,7 +12,7 @@ import (
 )
 
 // Version is shown in the app.
-const Version = "1.0.2"
+const Version = "1.0.3"
 
 // helperVersion changes when the helper's own work changes. Only then is it installed again, which asks for permission.
 const helperVersion = "6"
