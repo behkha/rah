@@ -8,6 +8,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"time"
 
@@ -33,7 +34,27 @@ const pipeRights = 0x12019b
 func dialHelper() (net.Conn, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
-	return winio.DialPipeAccess(ctx, helperPipe, pipeRights)
+	return winio.DialPipeAccessImpLevel(ctx, helperPipe, pipeRights, winio.PipeImpLevelIdentification) // else caller learns nothing
+}
+
+var impersonateNamedPipeClient = windows.NewLazySystemDLL("advapi32.dll").NewProc("ImpersonateNamedPipeClient")
+
+// caller asks Windows whose account is at the other end, as peerGate asks macOS. That cannot be made up, and it is the same
+// again after a crash of the app. It is "" for a program that hides it, which the app does not.
+func caller(c net.Conn) string {
+	runtime.LockOSThread() // for a moment this thread is that account
+	defer runtime.UnlockOSThread()
+	if ok, _, _ := impersonateNamedPipeClient.Call(c.(interface{ Fd() uintptr }).Fd()); ok == 0 {
+		return ""
+	}
+	user, err := windows.GetCurrentThreadToken().GetTokenUser()
+	if back := windows.RevertToSelf(); back != nil {
+		panic(back) // the helper must not go on as somebody else; Windows starts it again
+	}
+	if err != nil {
+		return ""
+	}
+	return user.User.Sid.String()
 }
 
 func helperInstalled() bool {
