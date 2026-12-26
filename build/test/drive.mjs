@@ -147,6 +147,47 @@ try {
   await press("#main"); await until(s => s.phase === "off", 30); await sleep(800);
   check("and is off after disconnecting", /^0/.test(reg()), reg());
   await js(`fetch("/api/do",{method:"POST",headers:{"X-Rah":"1","Content-Type":"application/json"},body:JSON.stringify({do:"whole",on:true})}).then(r=>r.json())`);
+
+  // The app must tell the system's helper from any other program. Here that is one of a second person, with an account made for this.
+  // With the rights the app has it looks whose the helper's pipe is. Then it tries to open one under the same name, at best one that
+  // belongs to the system. Once the service is stopped it answers in its place, and writes down what it is asked without the config.
+  const other = "C:\\Users\\Public\\rah-other", pass = "Aa1!" + randomBytes(5).toString("hex");
+  const wants = readFileSync(`${process.env.APPDATA}/Rah/rah.log`, "utf8").match(/wants helper (\d+)/)[1];
+  writeFileSync(`${other}.ps1`, `function say($x) { [IO.File]::AppendAllText('${other}.txt', "$x" + [char]10) }
+  $h = New-Object IO.Pipes.NamedPipeClientStream '.', 'rah-helper', ([IO.Pipes.PipeAccessRights]'ReadWrite, Synchronize'), ([IO.Pipes.PipeOptions]::None), ([Security.Principal.TokenImpersonationLevel]::Anonymous), ([IO.HandleInheritability]::None)
+  $h.Connect(5000); say $h.GetAccessControl().GetOwner([Security.Principal.NTAccount]).Value; $h.Dispose()
+  while (!$p) { Start-Sleep -Milliseconds 200; foreach ($owner in 'O:SY', 'O:BA', '') { try {
+    $all = New-Object IO.Pipes.PipeSecurity; $all.SetSecurityDescriptorSddlForm($owner + 'D:(A;;GA;;;WD)', 'Owner, Access')
+    $p = New-Object IO.Pipes.NamedPipeServerStream 'rah-helper', 'InOut', 1, 'Byte', 'None', 0, 0, $all; say 'waits'; break
+  } catch { say $_.Exception.GetBaseException().Message.Trim() } } }
+  while ($true) {
+    $p.WaitForConnection(); say 'opened'
+    try {
+      $r = New-Object IO.StreamReader $p; $w = New-Object IO.StreamWriter $p
+      while ($q = $r.ReadLine()) { say ($q | ConvertFrom-Json).cmd; $w.WriteLine('{"version":"${wants}"}'); $w.Flush() }
+    } catch { }
+    $p.Disconnect()
+  }`);
+  const heard = () => existsSync(`${other}.txt`) ? [...new Set(readFileSync(`${other}.txt`, "utf8").trim().split(/\r?\n/))] : [];
+  ps(`net user rah-other ${pass} /add`);
+  // The program lives on, so the call that starts it must not wait for its output.
+  spawnSync("powershell", ["-NoProfile", "-Command", `$env:TEMP = $env:TMP = 'C:\\Users\\Public'; $who = New-Object Management.Automation.PSCredential '.\\rah-other', (ConvertTo-SecureString '${pass}' -AsPlainText -Force); try { Start-Process powershell -Credential $who -WorkingDirectory C:\\ -WindowStyle Hidden -ArgumentList '-NoProfile -ExecutionPolicy Bypass -File ${other}.ps1' -ErrorAction Stop } catch { Set-Content '${other}.txt' $_ }`], { stdio: "ignore" });
+  for (let i = 0; i < 90 && !heard().length; i++) await sleep(500);
+  ps("Stop-Service RahHelper");
+  for (let i = 0; i < 90 && !heard().includes("waits"); i++) await sleep(500);
+  await press("#main");
+  s = await until(s => s.want && s.phase !== "connecting", 60);
+  const [whose, ...asked] = heard();
+  check("anybody can see that the helper's pipe belongs to the system or the administrators", /^(NT AUTHORITY\\SYSTEM|BUILTIN\\Administrators)$/.test(whose), whose);
+  check("another program in the helper's place is recognised and gets no config", asked.includes("opened") && !asked.includes("start"), asked.join("; "));
+  check("and browsers are covered meanwhile", s?.phase === "on" && s.covers === "browsers", s?.covers);
+  const back = ps("taskkill /F /FI 'USERNAME eq rah-other'; net user rah-other /delete; Start-Service RahHelper");
+  for (const f of [".ps1", ".txt"]) rmSync(other + f, { force: true });
+  await press("#noteact"); // Cover everything
+  s = await until(s => s.phase === "on" && s.covers === "whole", 60);
+  check("and the whole computer again once the helper is back", !!s, s ? "" : back);
+  await press("#main"); await until(s => s.phase === "off", 30);
+
   await shot("6-end");
   const told = rahlog();
   writeFileSync(`${dir}/rah.log`, told);
