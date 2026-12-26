@@ -7,7 +7,7 @@ It builds the development server with the race detector and talks to it as the w
 nothing on the computer: no helper, no proxy setting, no name server. The connections it makes are real, so it needs
 links that work on the present network. Two halves run beside each other, each with a server of its own: about four
 minutes."""
-import json, os, pathlib, subprocess, sys, tempfile, threading, time, urllib.request
+import base64, ipaddress, json, os, pathlib, re, subprocess, sys, tempfile, threading, time, urllib.parse, urllib.request
 
 APP = pathlib.Path(__file__).resolve().parents[2]
 if len(sys.argv) < 4:  # start both halves
@@ -186,6 +186,37 @@ if HALF == "search":
     show("a damaged file falls back on the copy", len(state()["configs"]) >= n)
     p.terminate()
     p.wait()
+
+log = (DATA / "rah.log").read_text()
+told = [t for t in ("asked to connect", "shows on, was connecting", "search: ", "line: ") if t not in log]
+show("the log tells what happened", not told, 0, told or f"{len(log.splitlines())} lines")
+def private(links):
+    """Everything in the links that must not turn up in the log: IDs, passwords, keys, servers, domains and the names."""
+    out = set()
+    for raw in links.splitlines():
+        kind, _, rest = raw.partition("://")
+        if kind in ("vmess", "ss"):  # the whole of it, or the part before the @, is Base64
+            part = rest.split("#")[0].split("@")[0]
+            try:
+                text = base64.urlsafe_b64decode(part.replace("+", "-").replace("/", "_") + "==").decode()
+                out |= {str(v) for k, v in json.loads(text).items() if k in ("id", "add", "host", "sni", "path", "ps")} if text.startswith("{") else set(re.split("[:@]", text)[1:])
+            except ValueError:
+                pass
+        if rest and kind != "vmess":
+            u = urllib.parse.urlsplit(raw)
+            q = urllib.parse.parse_qs(u.query)
+            out |= {urllib.parse.unquote(u.username or ""), urllib.parse.unquote(u.password or ""), u.hostname or "", urllib.parse.unquote(u.fragment)}
+            out |= {v for k in ("sni", "host", "pbk", "sid", "obfs-password", "serviceName", "authority") for v in q.get(k, [])}
+    return {x for x in out if len(x) > 5 and not x.startswith("192.168.")}
+
+
+hidden = private(LINKS)
+lines = [l.replace("edge ", "") if "edge " in l else l for l in log.splitlines()]  # a route's own Cloudflare address is meant to be there
+edges = set(re.findall(r"edge ([\d.]+)", log))
+seen = [x for x in hidden if x not in edges and any(x in l for l in lines)]
+outside = [a for l in log.splitlines() for a in re.findall(r"(?<!edge )(?<![\d.])(\d+\.\d+\.\d+\.\d+)", l)
+           if not ipaddress.ip_address(a).is_private and a not in ("1.1.1.1", "8.8.8.8")]
+show("and gives away no ID, key, link, name, server or address", hidden and "://" not in log and not seen and not outside, 0, f"{len(hidden)} looked for" if not seen and not outside else (seen, outside))
 
 for f in DATA.iterdir():
     f.unlink()  # it held the links

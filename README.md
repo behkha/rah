@@ -55,6 +55,10 @@ Closing the window leaves the connection on. Rah stays in the menu bar on a Mac 
 - Your links stay on your computer. Rah has no account and collects nothing.
 - Rah asks Cloudflare for your public address to see which operator you are on, and public DNS servers for names. Speed is
   measured through your configs, with test files from CacheFly, Google, kernel.org and Mozilla and uploads to Cloudflare.
+  While it is connected it opens an empty page at Google every 15 seconds, and once a minute one at Google or Cloudflare,
+  to see that the connection works.
+- If the connection drops or a site stays dead, `rah.log` in the folder of your links (see [Remove it](#remove-it)) says what
+  happened. It holds no links, keys, server addresses or visited sites, so you can send it to whoever helps you.
 - A config link works like a password. Never post one, not even in an issue here.
 - An update is a new download, installed over the old one. Your configs stay.
 
@@ -76,6 +80,7 @@ to the Trash. Your links stay in `~/Library/Application Support/Rah` until you d
   - `measure.go`, `search.go`, `find.go`: one trial, a whole search, searches beside a running connection.
   - `app.go`, `keep.go`, `live.go`: following the network, holding the connection to what the person wants, the tunnel.
   - `names*.go`, `sysproxy_*.go`, `store.go`, `api.go`: DNS, browsers only, saved results, what the window asks for.
+  - `log.go`: what goes into the log, and what is taken out of it first.
 - `engine/helper*.go` the part that carries the whole computer's traffic. It runs with system rights, takes a link, an
   address and a setup, and builds the core's config itself. Raise `helperVersion` when it changes.
 - `ui/` the window: plain HTML, CSS and JavaScript, no build step.

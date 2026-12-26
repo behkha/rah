@@ -1,9 +1,11 @@
 ---
 name: verify
-description: Build Rah and check a change by running it - engine, search, window, macOS helper, Windows. Use after any change to app/ and before a commit or an install.
+description: Build Rah and check a change by running it - engine, search, window, macOS helper, Windows - and look into a dropped connection. Use after any change to app/, before a commit or an install, and when "the connection dropped" or "a site does not open".
 ---
 
 # Verify a change to Rah
+
+"It dropped": go to "Looking into a drop" at the end, soon, because macOS keeps its records for about half a day only.
 
 Pick the checks the change can break, cheapest first. A pass holds only for the state it ran on.
 
@@ -11,7 +13,7 @@ Pick the checks the change can break, cheapest first. A pass holds only for the 
 |---|---|
 | anything | 1 |
 | `measure.go`, `search.go`, `setup.go`, `outbound.go`, `link.go`, `scan.go` | 2 |
-| `app.go`, `keep.go`, `find.go`, `api.go`, `store.go` | 3 |
+| `app.go`, `keep.go`, `find.go`, `api.go`, `store.go`, `log.go` | 3 |
 | `ui/` | 4 |
 | `live.go`, `names*`, `helper*`, `sysproxy*`, `line*`, `main.go`, `build/` | 5 on the Mac, 6 on Windows |
 
@@ -76,6 +78,7 @@ The owner's internet drops for a few seconds, so say so first.
 ```
 A raised `helperVersion` makes the app ask for the Mac's password once: the owner types it.
 - The `mac` job of the workflow installs the helper from a copy marked as downloaded. It does not connect.
+- On: `python3 build/test/ports.py`. A lookup must get its answer from a port that another program just used as well.
 - On: a page opens in Chrome or the browser pane. curl is no proof: some lines let its greeting through and drop Chrome's.
 - `curl https://www.cloudflare.com/cdn-cgi/trace` shows the server's country, and
   `dscacheutil -q host -a name www.youtube.com` a real address.
@@ -104,3 +107,18 @@ gh release create vX.Y.Z -R behkha/rah --target $(git rev-parse HEAD) dist/Rah.d
 
 Not covered anywhere: a real change of operator, sleep and wake, IPv6-only networks, Windows 11 itself (the test machine is
 Windows Server). Say "not verified" for those unless the owner tried them.
+
+## Looking into a drop
+```bash
+python3 build/test/drop.py 12:00 12:10     # or a number of minutes back; five seconds
+```
+It puts Rah's own log beside what macOS wrote down. Read it in this order:
+1. "line ... silent" or DHCP trouble: Wi-Fi, router or operator. Rah can only wait, and must be back seconds after the line.
+2. "never answered ... while others were": a lookup went astray inside Rah. The name is a mark; its length helps to guess.
+3. Neither: the log says which route was in use, how long pages took, what the core reported and why Rah moved.
+
+The log is `rah.log` (before it `rah.1.log`) in `~/Library/Application Support/Rah`, on Windows in `%APPDATA%\Rah`. All well is one
+line in five minutes. `PROGRAMS GET NO PAGE` means that Rah's own check is content and the computer is not: the check goes
+through the local port, programs do not. `LOOKUPS CAN GET LOST` means that the fault of 1.0.1 is back. A crash is put into the
+log at the next start. "gRPC 8443 1a2b" is the config whose key in `state.json` starts that way. New lines go through `note`,
+which masks links, keys, IDs, servers and sites; a config's own name is never written, it may be an address.

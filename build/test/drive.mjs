@@ -51,7 +51,10 @@ try {
   check("connects", !!s, s ? s.now?.name : JSON.stringify((await state())?.note));
   await sleep(1500); await shot("2-on"); screen("2-desktop");
   check("virtual network card is up", card() === "Up", card());
-  check("names are asked through it", /172\.19\.0\.2/.test(ps("(Get-DnsClientServerAddress -InterfaceAlias Rah -AddressFamily IPv4).ServerAddresses")));
+  const names = ps("@((Get-DnsClientServerAddress -InterfaceAlias Rah -AddressFamily IPv4).ServerAddresses)[0]");
+  check("names are asked through it", names === "172.19.0.6", names);
+  const side = to => ps(`(Find-NetRoute -RemoteIPAddress '${to}' | Select-Object -First 1).IPAddress`);
+  check("and from an address of their own", side(names) === "172.19.0.5" && side("142.250.1.1") === "172.19.0.1" && side("8.8.8.8") === "172.19.0.1", `names ${side(names)}, others ${side("142.250.1.1")} ${side("8.8.8.8")}`);
   check("name lookup works", /\d+\.\d+\.\d+\.\d+/.test(ps("(Resolve-DnsName www.wikipedia.org -Type A).IPAddress")), ps("(Resolve-DnsName www.wikipedia.org -Type A).IPAddress"));
   let before = log().length;
   const code = curl("-o", "NUL", "-w", "%{http_code} %{remote_ip}", "https://www.wikipedia.org/");
@@ -59,6 +62,9 @@ try {
   await sleep(500);
   const seen = log().slice(before);
   check("and it really went through the tunnel", seen.includes(code.split(" ")[1] ?? "none") || /wikipedia/.test(seen), seen.split("\n").filter(l => /accepted/.test(l)).slice(-2).join(" ; "));
+  // What ports.py does on the Mac: up to 1.0.1 a lookup from such a port was never answered.
+  const used = ps(`$u=New-Object System.Net.Sockets.UdpClient 0; $u.Client.ReceiveTimeout=6000; $q=[byte[]](0x12,0x34,1,0,0,1,0,0,0,0,0,0,3,119,119,119,9,119,105,107,105,112,101,100,105,97,3,111,114,103,0,0,1,0,1); [void]$u.Send($q,4,'10.64.0.9',9); Start-Sleep -Milliseconds 500; [void]$u.Send($q,$q.Length,'${names}',53); $e=New-Object System.Net.IPEndPoint([System.Net.IPAddress]::Any,0); try{ $r=$u.Receive([ref]$e); 'answer '+$r.Length }catch{ 'none '+$_ }`);
+  check("a name is answered on a port that another program just used", /^answer/.test(used), used);
   check("UDP goes through as well", /answer/.test(ps(`$u=New-Object System.Net.Sockets.UdpClient; $u.Client.ReceiveTimeout=6000; $q=New-Object byte[] 48; $q[0]=0x1B; [void]$u.Send($q,48,'216.239.35.0',123); $e=New-Object System.Net.IPEndPoint([System.Net.IPAddress]::Any,0); try{ $r=$u.Receive([ref]$e); 'answer '+$r.Length }catch{ 'none '+$_ }`)));
 
   s = await until(s => s.checked && !s.find, 240);
@@ -105,6 +111,12 @@ try {
   check("and is off after disconnecting", /^0/.test(reg()), reg());
   await js(`fetch("/api/do",{method:"POST",headers:{"X-Rah":"1","Content-Type":"application/json"},body:JSON.stringify({do:"whole",on:true})}).then(r=>r.json())`);
   await shot("6-end");
+  const told = existsSync(`${process.env.APPDATA}/Rah/rah.log`) ? readFileSync(`${process.env.APPDATA}/Rah/rah.log`, "utf8") : "";
+  writeFileSync(`${dir}/rah.log`, told);
+  check("the log tells what happened, the helper's part too", ["asked to connect", "shows on", "helper: start done", "lookups since"].every(t => told.includes(t)), `${told.split("\n").length} lines`);
+  check("no lookup came in from the address of other traffic", told && !told.includes("LOOKUPS CAN GET LOST"));
+  const open = told.replace(/edge [\d.]+/g, "").match(/(?<![\d.])(?!10\.|127\.|192\.168\.|169\.254\.|172\.(?:1[6-9]|2\d|3[01])\.|1\.1\.1\.1|8\.8\.8\.8|0\.0\.0\.0)\d+\.\d+\.\d+\.\d+/g);
+  check("and holds no link, no ID and nobody's address", told && !/:\/\/|[0-9a-f]{8}-[0-9a-f]{4}-/.test(told) && !open, open);
   ps("Get-Process Rah | Where-Object SessionId -ne 0 | Stop-Process -Force");
 } catch (e) { check("the test itself ran to the end", false, e.stack); }
 

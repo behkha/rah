@@ -8,6 +8,7 @@ import (
 	"strings"
 	"sync"
 
+	xlog "github.com/xtls/xray-core/common/log"
 	"github.com/xtls/xray-core/core"
 	"github.com/xtls/xray-core/infra/conf"
 )
@@ -42,14 +43,29 @@ func (s Spec) route() (Route, error) {
 }
 
 const (
-	tunName    = "Rah"
-	tunGateway = "172.19.0.1/30"
-	iranDNS    = "217.218.155.155"
+	tunName = "Rah"
+	iranDNS = "217.218.155.155"
+
+	// The virtual card has two pairs of addresses, one for traffic and one for name lookups alone.
+	//
+	// The core files UDP that comes in over the card by the address and port it comes from, wherever it goes, and keeps a
+	// quiet flow for five to ten minutes. With one address for everything, a lookup that got a port from such an old flow
+	// went where that flow goes. It was never answered, however often it was repeated: one site stayed dead until the next
+	// reconnect. From an address of their own lookups cannot meet another program's flow. build/test/ports.py shows it.
+	tunGateway  = "172.19.0.1/30"
+	nameGateway = "172.19.0.5/30"
 )
 
-// tunDNS is the address programs ask for names. It must lie at the far end of the virtual card, or the questions stay
-// inside the computer: macOS gives the computer the second address of the pair, Windows the first.
-var tunDNS = map[bool]string{true: "172.19.0.1", false: "172.19.0.2"}[runtime.GOOS == "darwin"]
+// tunDNS is the address programs ask for names, nameSide the one their questions come from. tunDNS must lie at the far end
+// of the pair, or the questions stay inside the computer: macOS gives the computer the second address of a pair, Windows
+// the first.
+var tunDNS, nameSide = "172.19.0.5", "172.19.0.6"
+
+func init() {
+	if runtime.GOOS == "windows" {
+		tunDNS, nameSide = nameSide, tunDNS
+	}
+}
 
 var privateRanges = []string{"10.0.0.0/8", "100.64.0.0/10", "127.0.0.0/8", "169.254.0.0/16", "172.16.0.0/12", "192.168.0.0/16",
 	"224.0.0.0/4", "255.255.255.255/32", "::1/128", "fc00::/7", "fe80::/10", "ff00::/8"}
@@ -84,11 +100,17 @@ func StartLive(s Spec) (*Live, error) {
 		inbounds = append(inbounds, obj{"tag": "local", "listen": "127.0.0.1", "port": s.Port, "protocol": "mixed",
 			"settings": obj{"auth": "noauth", "udp": true}, "sniffing": sniff})
 	}
+	card := tunName
 	if s.Whole {
-		t := obj{"mtu": 1500, "gateway": []string{tunGateway, "fdfe:dcba:9876::1/126"}, "dns": []string{tunDNS},
+		if runtime.GOOS == "darwin" { // there a card cannot have just any name
+			if card, err = conf.GetAvailableTunName(); err != nil {
+				return nil, err
+			}
+		}
+		t := obj{"name": card, "mtu": 1500, "gateway": []string{tunGateway, nameGateway, "fdfe:dcba:9876::1/126"}, "dns": []string{tunDNS},
 			"autoSystemRoutingTable": []string{"0.0.0.0/0", "::/0"}, "autoOutboundsInterface": s.Iface}
 		if runtime.GOOS == "windows" {
-			t["name"], t["desc"] = tunName, tunName
+			t["desc"] = tunName
 			t["autoSystemWfpBlockLeak"] = []string{"dns", "misconfigtun"}
 		}
 		inbounds = append(inbounds, obj{"tag": "tun", "protocol": "tun", "settings": t, "sniffing": sniff})
@@ -143,9 +165,12 @@ func StartLive(s Spec) (*Live, error) {
 	if err != nil {
 		return nil, err
 	}
+	if journal.helper { // the core puts its own listener in place at every start; beside a search only trials would be heard
+		xlog.RegisterHandler(&heard)
+	}
 	v := &Live{inst: inst, spec: s, undo: func() {}}
 	if s.Whole {
-		undo, err := useNameServer(tunDNS)
+		undo, err := useNameServer(card)
 		if err != nil {
 			inst.Close()
 			return nil, err
@@ -201,6 +226,9 @@ func (v *Live) Stop() {
 	v.mu.Lock()
 	defer v.mu.Unlock()
 	if v.inst != nil {
+		if journal.helper { // what breaks from here on breaks because it is closed
+			xlog.RegisterHandler(quiet{})
+		}
 		v.undo()
 		v.inst.Close()
 		v.inst = nil

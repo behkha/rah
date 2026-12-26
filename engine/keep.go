@@ -35,6 +35,7 @@ type conn struct {
 	lineNo int
 	redo   int
 	recent []float64 // seconds the last pages took
+	watch  *watch    // what the log says about it
 	fails  int
 	again  time.Time // when the route in use last got a second chance
 }
@@ -43,6 +44,7 @@ type conn struct {
 func (a *App) keep(ctx context.Context) {
 	c := &conn{}
 	defer close(a.gone)
+	defer note("==== Rah ends")
 	defer c.down()
 	for {
 		step, halt := context.WithCancel(ctx)
@@ -146,7 +148,11 @@ func (a *App) astray(ctx context.Context, c *conn) bool {
 	a.mu.Lock()
 	line := a.line
 	a.mu.Unlock()
+	t0 := time.Now()
 	id, reach := line.Look(ctx)
+	if ctx.Err() == nil {
+		note("line: asked again because no route answers: %s, %.1f s", whose(id, reach), time.Since(t0).Seconds())
+	}
 	switch {
 	case ctx.Err() != nil:
 	case reach != ReachWorld:
@@ -167,7 +173,9 @@ func (a *App) failed(ctx context.Context, c *conn, n *Note) time.Duration {
 	}
 	c.fails++
 	a.set(func() { a.phase, a.covers, a.note = Off, "", n; a.now = a.standing() })
-	return min(30*time.Second<<min(c.fails-1, 5), 10*time.Minute)
+	wait := min(30*time.Second<<min(c.fails-1, 5), 10*time.Minute)
+	note("next try in %s", wait)
+	return wait
 }
 
 // guesses are untested routes for a config, likeliest first.
@@ -207,7 +215,14 @@ func (a *App) route(ctx context.Context, p Pick) (Route, bool) {
 }
 
 // firstAnswering knocks on several routes at once and takes the best-ranked one that answers soon.
-func (a *App) firstAnswering(ctx context.Context, picks []Pick) (Pick, bool) {
+func (a *App) firstAnswering(ctx context.Context, picks []Pick) (p Pick, ok bool) {
+	defer func(t0 time.Time) {
+		if ok {
+			note("of %d known routes %s answers, after %.1f s", len(picks), a.words(p), time.Since(t0).Seconds())
+		} else if ctx.Err() == nil && len(picks) > 0 {
+			note("of %d known routes none answers in %.1f s", len(picks), time.Since(t0).Seconds())
+		}
+	}(time.Now())
 	a.mu.Lock()
 	iface := a.line.Iface
 	a.mu.Unlock()
@@ -287,10 +302,16 @@ func (a *App) explain(ctx context.Context) *Note {
 // health asks for a page through the running connection. When that stops working it moves to the next good route; when
 // it gets much slower than it was, the best routes are tested again beside it.
 func (a *App) health(ctx context.Context, c *conn) time.Duration {
+	if c.helper != nil {
+		fetchNotes()
+	}
 	took, err := c.page(ctx, 7*time.Second)
 	for i := 0; err != nil && i < 2 && ctx.Err() == nil; i++ {
+		note("no page through the running route, %.0f s after the last one: %v", time.Since(c.watch.good).Seconds(), why(err))
 		pause(ctx, time.Second)
-		took, err = c.page(ctx, 5*time.Second)
+		if took, err = c.page(ctx, 5*time.Second); err == nil {
+			note("a page after all, at try %d", i+2)
+		}
 	}
 	if ctx.Err() != nil {
 		return 0
@@ -300,6 +321,12 @@ func (a *App) health(ctx context.Context, c *conn) time.Duration {
 	due := time.Since(a.rechecks) > recheckPause
 	a.mu.Unlock()
 	if err == nil {
+		if c.watch.page(took); c.spec.Whole {
+			a.mu.Lock()
+			root := a.root
+			a.mu.Unlock()
+			c.watch.programs(root)
+		}
 		if !shown { // switched off and on again before anything was taken down
 			a.set(func() {
 				if a.want {
@@ -311,6 +338,7 @@ func (a *App) health(ctx context.Context, c *conn) time.Duration {
 			c.recent = c.recent[1:]
 		}
 		if len(c.recent) == 6 && now != nil && now.M.Open > 0 && median(c.recent) > max(1.2, 4*now.M.Open) && due && a.mayMove(c.key) {
+			note("pages take %.2f s, %.2f when it was measured: the best routes are tested again", median(c.recent), now.M.Open)
 			c.recent = nil
 			a.set(func() { a.rechecks = time.Now() })
 			a.search(true)
@@ -318,6 +346,7 @@ func (a *App) health(ctx context.Context, c *conn) time.Duration {
 		return healthEvery
 	}
 
+	note("no page through the running route at the third try either, %.0f s after the last one: %v", time.Since(c.watch.good).Seconds(), why(err))
 	if a.astray(ctx, c) {
 		return 0
 	}
@@ -371,6 +400,7 @@ func (a *App) improve(ctx context.Context, c *conn, picks []Pick) {
 	if best.same(*now) || best.M.Score() > 0.85*score {
 		return
 	}
+	note("the search has something better, score %.1f against %.1f", best.M.Score(), score)
 	if err := a.bring(ctx, c, best); err != nil {
 		if ctx.Err() == nil && a.bring(ctx, c, *now) != nil && ctx.Err() == nil {
 			a.remake(func() {})
@@ -405,6 +435,7 @@ func gain(old, new Measure) string {
 
 // bring puts the connection on a route: by exchanging the route of a running one, or by starting it.
 func (a *App) bring(ctx context.Context, c *conn, p Pick) error {
+	t0 := time.Now()
 	r, ok := a.route(ctx, p)
 	if !ok {
 		return errors.New("this config is gone")
@@ -422,13 +453,18 @@ func (a *App) bring(ctx context.Context, c *conn, p Pick) error {
 	}
 	if c.up {
 		s.Port = c.spec.Port
-		if s.sameFrame(c.spec) && c.swap(ctx, s) == nil {
-			a.settle(c, p)
-			return nil
+		var err error
+		if s.sameFrame(c.spec) {
+			if err = c.swap(ctx, s); err == nil {
+				note("on %s: route exchanged in %.1f s", a.words(p), time.Since(t0).Seconds())
+				a.settle(c, p)
+				return nil
+			}
 		}
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
+		note("the connection is made anew for %s (exchanging the route: %v)", a.words(p), err)
 		a.set(func() { a.phase = Connecting }) // nothing is covered for a moment
 	}
 	c.down()
@@ -436,20 +472,27 @@ func (a *App) bring(ctx context.Context, c *conn, p Pick) error {
 		a.store.change(func(d *data) { d.Port = s.Port })
 	}
 	if err := a.start(ctx, c, &s); err != nil {
+		note("%s did not start: %v", a.words(p), err)
 		c.down()
 		return err
 	}
 	c.spec, c.up = s, true
 	if err := c.verify(ctx); err != nil {
+		note("%s started but %v", a.words(p), err)
 		c.down()
 		return err
 	}
+	note("on %s: up in %.1f s, whole computer %v, local port %d, %d name servers of the person's own choice", a.words(p), time.Since(t0).Seconds(), s.Whole, s.Port, len(s.DNS))
 	a.settle(c, p)
 	return nil
 }
 
 func (a *App) settle(c *conn, p Pick) {
 	c.recent, c.fails = nil, 0
+	if c.watch != nil {
+		c.watch.end()
+	}
+	c.watch = &watch{good: time.Now()}
 	a.set(func() {
 		if !a.want {
 			return // turned off in the last moment; the next step takes it down
@@ -492,6 +535,7 @@ func (a *App) start(ctx context.Context, c *conn, s *Spec) error {
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
+		note("without the helper, browsers only: %v", err)
 		// Without the helper the browsers can still be covered. The window says so. The next connection tries again,
 		// unless it would only ask the same question.
 		s.Whole, s.DNS = false, nil
@@ -560,6 +604,12 @@ func (c *conn) swap(ctx context.Context, s Spec) error {
 
 // down ends the connection and puts the system's settings back.
 func (c *conn) down() {
+	if c.up {
+		note("connection taken down")
+	}
+	if c.watch != nil {
+		c.watch.end()
+	}
 	if c.undo != nil {
 		c.undo()
 	}

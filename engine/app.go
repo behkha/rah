@@ -2,6 +2,8 @@ package engine
 
 import (
 	"context"
+	"path/filepath"
+	"runtime"
 	"sync"
 	"time"
 )
@@ -77,6 +79,7 @@ func NewApp(dir string) (*App, error) {
 	if err != nil {
 		return nil, err
 	}
+	journal.path = filepath.Join(dir, "rah.log")
 	a := &App{store: s, phase: Off, wake: make(chan struct{}, 1), peek: make(chan struct{}, 1), gone: make(chan struct{})}
 	a.configs = gather(context.Background(), s.configs(), nil, s.resolved())
 	return a, nil
@@ -96,6 +99,12 @@ func CleanUp(dir string) error {
 
 // Run works until ctx ends. resume picks up a connection that was on last time.
 func (a *App) Run(ctx context.Context, resume bool) {
+	note("==== Rah %s starts, %s %s, wants helper %s", Version, runtime.GOOS, runtime.GOARCH, helperVersion)
+	catchCrash(filepath.Join(filepath.Dir(a.store.path), "crash.txt"))
+	a.store.read(func(d *data) {
+		note("settings: whole computer %v, DNS %s, Iranian sites direct %v, moves by itself %v, was on %v, %d links",
+			!d.Browsers, first(d.DNS, "automatic"), d.IranDirect, !d.Stay, d.WasOn, len(d.Links))
+	})
 	if port := a.store.port(); port > 0 && !Rehearsal {
 		clearSystemProxy(port) // a crash may have left it behind
 	}
@@ -120,8 +129,15 @@ func (a *App) Wait(limit time.Duration) {
 
 func (a *App) set(f func()) {
 	a.mu.Lock()
+	phase, told := a.phase, a.note
 	f()
 	a.version++
+	if a.phase != phase {
+		note("shows %s, was %s", a.phase, phase)
+	}
+	if a.note != nil && a.note != told {
+		note("says: %s", a.unnamed(a.note.Text))
+	}
 	a.mu.Unlock()
 	if a.Changed != nil {
 		a.Changed()
@@ -176,14 +192,17 @@ func (a *App) watchLine(ctx context.Context) {
 		}
 		line, err := CurrentLine()
 		a.mu.Lock()
+		was := a.line
 		changed := err == nil && (!a.haveLine || !line.Same(a.line))
 		lost := err != nil && (a.haveLine || !a.known)
 		again := err == nil && !changed && a.reach != ReachWorld && time.Since(a.looked) > 5*time.Second
 		a.mu.Unlock()
 		switch {
 		case lost:
+			note("line: lost, %v", err)
 			a.leaveLine(func() { a.haveLine, a.reach, a.known = false, ReachNone, true })
 		case changed:
+			note("line: now %s behind %s (%s, %s), before %q behind %q", line.IP, line.Gateway, line.Kind, line.Iface, was.IP, was.Gateway)
 			a.leaveLine(func() {
 				if a.plain != nil {
 					go a.plain.Close()
@@ -198,6 +217,7 @@ func (a *App) watchLine(ctx context.Context) {
 		case again:
 			a.lookAt(ctx, line)
 		}
+		before := time.Now().Round(0) // by the clock on the wall, which goes on during sleep
 		select {
 		case <-ctx.Done():
 			return
@@ -206,6 +226,9 @@ func (a *App) watchLine(ctx context.Context) {
 			a.looked = time.Time{}
 			a.mu.Unlock()
 		case <-time.After(3 * time.Second):
+		}
+		if slept := time.Since(before); slept > 30*time.Second {
+			note("the computer slept for %s", slept.Round(time.Second))
 		}
 	}
 }
@@ -230,10 +253,12 @@ func (a *App) lookAt(ctx context.Context, line Line) {
 	a.mu.Lock()
 	a.looked = time.Now()
 	a.mu.Unlock()
+	t0 := time.Now()
 	id, reach := line.Look(ctx)
 	if ctx.Err() != nil {
 		return
 	}
+	took := time.Since(t0)
 	own := ownNameServers(line)
 	if reach == ReachWorld {
 		a.store.change(func(d *data) { d.network(id) })
@@ -256,11 +281,22 @@ func (a *App) lookAt(ctx context.Context, line Line) {
 		}
 	})
 	if news {
+		note("line: %s, %d name servers of its own, looked at in %.1f s", whose(id, reach), len(own), took.Seconds())
 		if reach == ReachWorld {
 			a.reload(ctx)
 		}
 		a.nudge()
 	}
+}
+
+func whose(id Identity, reach Reach) string {
+	switch reach {
+	case ReachNone:
+		return "nothing answers"
+	case ReachLocal:
+		return "only addresses in Iran answer"
+	}
+	return id.Name + " (" + id.Key + ")"
 }
 
 // reload groups the stored links into configs, looking up server names on the current line.
@@ -324,6 +360,7 @@ func (a *App) has(key string) *Config { a.mu.Lock(); defer a.mu.Unlock(); return
 
 // Connect turns the connection on and keeps it on, on whatever network the computer is.
 func (a *App) Connect() {
+	note("asked to connect")
 	a.store.change(func(d *data) { d.WasOn = true })
 	running := false
 	a.set(func() {
@@ -343,6 +380,7 @@ func (a *App) Connect() {
 
 // Retry makes the connection anew.
 func (a *App) Retry() {
+	note("asked to try again")
 	a.store.change(func(d *data) { d.WasOn = true })
 	a.remake(func() { a.want = true })
 	ring(a.peek)
@@ -350,6 +388,7 @@ func (a *App) Retry() {
 
 // Disconnect turns it off.
 func (a *App) Disconnect() {
+	note("asked to disconnect")
 	a.store.change(func(d *data) { d.WasOn = false })
 	a.set(func() {
 		a.want, a.note = false, nil

@@ -93,12 +93,13 @@ func (a *App) search(again bool) *finding {
 			}
 		}
 	}
+	note("search: starts, %d configs, only the best known again %v", len(configs), again)
 	go a.runSearch(ctx, f, s, n)
 	return f
 }
 
 func (a *App) runSearch(ctx context.Context, f *finding, s *search, n Network) {
-	offered := false
+	offered, t0 := false, time.Now()
 	defer func() {
 		f.cancel()
 		a.set(func() { a.find, a.progress = nil, nil; a.now = a.standing() })
@@ -121,15 +122,21 @@ func (a *App) runSearch(ctx context.Context, f *finding, s *search, n Network) {
 	stale := a.lineNo != f.lineNo || a.id.Key != f.key
 	a.mu.Unlock()
 	if ctx.Err() != nil || stale {
+		note("search: stopped after %.0f s", time.Since(t0).Seconds())
 		return
 	}
 	if err != nil {
+		note("search: nothing got through in %.0f s: %v", time.Since(t0).Seconds(), err)
 		a.set(func() {
 			if a.phase != Connecting { // else keep explains it
 				a.note = &Note{Kind: "warn", Text: "None of your configs got through in this search.", Label: "Try again", Do: "find"}
 			}
 		})
 		return
+	}
+	note("search: done in %.0f s, %d routes work, %d configs silent", time.Since(t0).Seconds(), len(picks), len(dead))
+	for i, p := range picks[:min(3, len(picks))] {
+		note("search: no. %d is %s, page %.2f s, down %.0f, up %.0f Mbit/s, %d of %d pages missing", i+1, a.words(p), p.M.Open, p.M.Down, p.M.Up, p.M.Fails, p.M.Tries)
 	}
 	a.store.change(func(d *data) {
 		n := d.Networks[f.key]

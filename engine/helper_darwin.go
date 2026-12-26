@@ -139,7 +139,7 @@ func InstallHelper(args ...string) error {
 
 // RemoveHelper takes the helper off the computer.
 func RemoveHelper() error {
-	return asRoot("launchctl bootout system/"+helperLabel+" 2>/dev/null || true\nrm -f '"+helperPath+"' '"+helperPlist+"' '"+helperSock+"'",
+	return asRoot("launchctl bootout system/"+helperLabel+" 2>/dev/null || true\nrm -f '"+helperPath+"' '"+helperPath+".crash' '"+helperPlist+"' '"+helperSock+"'",
 		"Rah needs your permission to remove its helper.")
 }
 

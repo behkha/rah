@@ -181,8 +181,18 @@ type Answer struct {
 func (a *App) Do(ctx context.Context, q Ask) (r Answer) {
 	fail := func(err error) Answer { return Answer{Error: capital(err.Error()) + "."} }
 	a.mu.Lock()
-	here := a.id.Key
+	here, about := a.id.Key, ""
+	if c := a.config(q.Key); c != nil {
+		about = " " + c.label()
+	}
 	a.mu.Unlock()
+	switch q.Do {
+	case "whole", "iran", "move":
+		about = map[bool]string{true: " on", false: " off"}[q.On]
+		fallthrough
+	case "find", "stopfind", "add", "remove", "removesilent", "use", "best", "dns", "forget":
+		note("asked for %s%s", q.Do, about)
+	}
 	switch q.Do {
 	case "connect":
 		a.Connect()
