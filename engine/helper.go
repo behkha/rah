@@ -15,7 +15,7 @@ import (
 const Version = "1.0.2"
 
 // helperVersion changes when the helper's own work changes. Only then is it installed again, which asks for permission.
-const helperVersion = "5"
+const helperVersion = "6"
 
 // The helper is this same program, running with the rights to carry the whole computer's traffic. It listens on a
 // local channel that only people signed in at this computer can open (on the Mac only the one who installed it), and
@@ -29,7 +29,7 @@ type request struct {
 type reply struct {
 	Error   string    `json:"error,omitempty"`
 	Version string    `json:"version,omitempty"`
-	Log     []logLine `json:"log,omitempty"` // what the helper has to say since the last answer
+	Log     []logLine `json:"log,omitempty"` // what the helper has to say to this person since the last answer
 }
 
 var (
@@ -46,7 +46,7 @@ var stopServing = func() {}
 // serveHelper answers one app at a time. When the app goes away, by quitting or by crashing, the tunnel goes with it,
 // so the computer is never left behind a connection nobody controls.
 func serveHelper(l net.Listener) error {
-	journal.helper = true
+	journal.helper, journal.kept = true, map[string][]logLine{}
 	if self, err := os.Executable(); err == nil {
 		catchCrash(self + ".crash") // only the system can write there
 	}
@@ -70,6 +70,10 @@ func serveHelper(l net.Listener) error {
 		}
 		go func() {
 			defer c.Close()
+			who := caller(c) // the person, not the program: what is said about a crashed app is for its next run
+			if who == "" {
+				return
+			}
 			defer func() {
 				mu.Lock()
 				defer mu.Unlock()
@@ -99,6 +103,8 @@ func serveHelper(l net.Listener) error {
 						live.Stop()
 						live = nil
 					}
+					heard.turn(true) // what was counted in the tunnel before is still for the one who had it
+					claim(who)
 					if live, err = StartLive(*q.Spec); err == nil {
 						owner = c
 					}
@@ -117,16 +123,17 @@ func serveHelper(l net.Listener) error {
 					err = errors.New("unknown command")
 				}
 				mu.Unlock()
-				heard.turn(q.Cmd == "stop")
+				heard.turn(q.Cmd == "stop" && err == nil)
 				r := reply{Version: helperVersion}
 				if err != nil {
 					r.Error = err.Error()
-					note("helper: %s failed after %.1f s: %v", q.Cmd, time.Since(t0).Seconds(), err)
+					noteFor(who, "helper: %s failed after %.1f s: %v", q.Cmd, time.Since(t0).Seconds(), err)
 				} else if q.Cmd != "hello" {
-					note("helper: %s done in %.1f s", q.Cmd, time.Since(t0).Seconds())
+					noteFor(who, "helper: %s done in %.1f s", q.Cmd, time.Since(t0).Seconds())
 				}
-				r.Log = fetched()
+				r.Log = fetched(who)
 				if out.Encode(r) != nil {
+					returned(who, r.Log)
 					return
 				}
 			}
@@ -173,7 +180,7 @@ func (h *helperLink) ask(ctx context.Context, q request, limit time.Duration) (r
 		return
 	}
 	for _, e := range r.Log {
-		record(e)
+		record("", e)
 	}
 	if r.Error != "" {
 		err = errors.New(r.Error)

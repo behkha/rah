@@ -42,21 +42,30 @@ var journal struct {
 	sync.Mutex
 	path string // the app's file
 	// The helper has the system's rights and must not write where others can put a file in its way. It keeps its lines
-	// until the app fetches them with the next answer.
+	// until the app fetches them with the next answer. On Windows several people can run the app, so it keeps each line for
+	// the one whose tunnel it is about.
 	helper bool
-	kept   []logLine
+	person string               // who started a tunnel last
+	kept   map[string][]logLine // by person. Those of "" are nobody's yet and go to the first who starts a tunnel
 }
 
 // note writes a line. Where neither a file nor the helper's store is set up, as in cmd/lab, it writes nothing.
-func note(format string, a ...any) { record(logLine{time.Now(), fmt.Sprintf(format, a...)}) }
+func note(format string, a ...any) { noteFor("", format, a...) }
 
-func record(e logLine) {
+// noteFor writes a line about what somebody asked the helper for. It is theirs, whoever has the tunnel.
+func noteFor(who, format string, a ...any) {
+	record(who, logLine{time.Now(), fmt.Sprintf(format, a...)})
+}
+
+// record puts a line into the app's file, or into what the helper keeps for who. "" is the one whose tunnel it is.
+func record(who string, e logLine) {
 	e.Text = tidy(e.Text)
 	journal.Lock()
 	defer journal.Unlock()
 	if journal.helper {
-		if journal.kept = append(journal.kept, e); len(journal.kept) > 400 {
-			journal.kept = slices.Delete(journal.kept, 0, 100)
+		who = first(who, journal.person)
+		if journal.kept[who] = append(journal.kept[who], e); len(journal.kept[who]) > 400 {
+			journal.kept[who] = slices.Delete(journal.kept[who], 0, 100)
 		}
 		return
 	}
@@ -74,12 +83,29 @@ func record(e logLine) {
 	fmt.Fprintf(f, "%s  %s\n", e.T.Local().Format("2006-01-02 15:04:05.0"), e.Text)
 }
 
-// fetched hands over what the helper has kept.
-func fetched() (out []logLine) {
+// claim makes who the one whose tunnel it is from now on. What is nobody's yet goes along.
+func claim(who string) {
 	journal.Lock()
 	defer journal.Unlock()
-	out, journal.kept = journal.kept, nil
-	return
+	journal.person = who
+	journal.kept[who] = append(journal.kept[who], journal.kept[""]...)
+	delete(journal.kept, "")
+}
+
+// fetched hands over what the helper has kept for who.
+func fetched(who string) []logLine {
+	journal.Lock()
+	defer journal.Unlock()
+	defer delete(journal.kept, who)
+	return journal.kept[who]
+}
+
+// returned takes back lines that did not get through, because the app stopped waiting or is gone. They wait for the next
+// question of the same person.
+func returned(who string, lines []logLine) {
+	journal.Lock()
+	defer journal.Unlock()
+	journal.kept[who] = append(lines, journal.kept[who]...)
 }
 
 var (

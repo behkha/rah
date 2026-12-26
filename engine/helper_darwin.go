@@ -79,6 +79,9 @@ func (g peerGate) Accept() (net.Conn, error) {
 	}
 }
 
+// caller says who is at the other end. Here that is always the owner: peerGate lets nobody else through.
+func caller(net.Conn) string { return "owner" }
+
 // InstallHelper copies this program to a place only the system can change and starts it from there. macOS asks for the
 // password once. Run with the rights already (an installer), it takes the person's user number as its argument.
 func InstallHelper(args ...string) error {
