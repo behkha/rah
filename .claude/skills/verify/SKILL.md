@@ -88,7 +88,8 @@ A raised `helperVersion` makes the app ask for the Mac's password once: the owne
 
 ## 6. Windows
 Push. `.github/workflows/windows.yml` builds the installer on a real Windows machine, installs it, and
-`build/test/drive.mjs` works its window: helper, connect, names, UDP, search, DNS, crash, resume, browsers only, uninstall.
+`build/test/drive.mjs` works its window: helper, connect, names, UDP, a second person signed in, search, DNS, crash, resume,
+browsers only, uninstall.
 ```bash
 gh run watch -R behkha/rah --exit-status $(gh run list -R behkha/rah -L1 --json databaseId -q '.[0].databaseId')
 gh run download -R behkha/rah -n report -D /tmp/rah-report
