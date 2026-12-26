@@ -19,10 +19,10 @@ const helperVersion = "6"
 
 // The helper is this same program, running with the rights to carry the whole computer's traffic. It listens on a
 // local channel that only people signed in at this computer can open (on the Mac only the one who installed it), and
-// knows four commands. Another program of the same person could still ask for a tunnel of its own while none is up; it
+// knows five commands. Another program of the same person could still ask for a tunnel of its own while none is up; it
 // could as well change the app's stored configs, so that line is not defended here.
 type request struct {
-	Cmd  string `json:"cmd"` // hello, start, swap, stop
+	Cmd  string `json:"cmd"` // hello, begin, start, swap, stop
 	Spec *Spec  `json:"spec,omitempty"`
 }
 
@@ -95,6 +95,12 @@ func serveHelper(l net.Listener) error {
 				mu.Lock()
 				switch {
 				case q.Cmd == "hello":
+				case q.Cmd == "begin":
+					// A start follows. What is nobody's yet goes ahead of it: that may be why the last one brought the helper down,
+					// and the next one may do the same.
+					if live == nil {
+						claim(who)
+					}
 				case live != nil && owner != c:
 					// A running tunnel belongs to the window that started it. Nothing else may move or stop it.
 					err = errors.New("another copy of Rah is connected")
@@ -103,7 +109,6 @@ func serveHelper(l net.Listener) error {
 						live.Stop()
 						live = nil
 					}
-					heard.turn(true) // what was counted in the tunnel before is still for the one who had it
 					claim(who)
 					if live, err = StartLive(*q.Spec); err == nil {
 						owner = c
@@ -128,7 +133,7 @@ func serveHelper(l net.Listener) error {
 				if err != nil {
 					r.Error = err.Error()
 					noteFor(who, "helper: %s failed after %.1f s: %v", q.Cmd, time.Since(t0).Seconds(), err)
-				} else if q.Cmd != "hello" {
+				} else if q.Cmd != "hello" && q.Cmd != "begin" {
 					noteFor(who, "helper: %s done in %.1f s", q.Cmd, time.Since(t0).Seconds())
 				}
 				r.Log = fetched(who)

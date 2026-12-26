@@ -50,6 +50,7 @@ func RunHelper(args []string) error {
 	end := make(chan os.Signal, 1)
 	signal.Notify(end, unix.SIGTERM, unix.SIGINT)
 	go func() { <-end; stopServing(); os.Exit(0) }()
+	journal.person = caller(nil) // nobody else can ask, so no line has to wait for whoever starts a tunnel
 	return serveHelper(peerGate{l, uint32(uid)})
 }
 

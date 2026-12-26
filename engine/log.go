@@ -46,6 +46,7 @@ var journal struct {
 	// the one whose tunnel it is about.
 	helper bool
 	person string               // who started a tunnel last
+	others bool                 // somebody else had one before
 	kept   map[string][]logLine // by person. Those of "" are nobody's yet and go to the first who starts a tunnel
 }
 
@@ -63,7 +64,12 @@ func record(who string, e logLine) {
 	journal.Lock()
 	defer journal.Unlock()
 	if journal.helper {
+		if who == "" && journal.others && strings.HasSuffix(e.Text, "operation was canceled") {
+			return // it may be about somebody else's tunnel: some connections of a closed core give up only later
+		}
 		who = first(who, journal.person)
+		// A request can hold any text, and what does not get through stays here. The copy lets go of the rest.
+		e.Text = strings.Clone(e.Text[:min(len(e.Text), 4000)])
 		if journal.kept[who] = append(journal.kept[who], e); len(journal.kept[who]) > 400 {
 			journal.kept[who] = slices.Delete(journal.kept[who], 0, 100)
 		}
@@ -83,10 +89,13 @@ func record(who string, e logLine) {
 	fmt.Fprintf(f, "%s  %s\n", e.T.Local().Format("2006-01-02 15:04:05.0"), e.Text)
 }
 
-// claim makes who the one whose tunnel it is from now on. What is nobody's yet goes along.
+// claim makes who the one whose tunnel it is from now on. What was counted in the one before is summed up for whoever had it,
+// and what is nobody's yet goes along.
 func claim(who string) {
+	heard.turn(true)
 	journal.Lock()
 	defer journal.Unlock()
+	journal.others = journal.others || journal.person != "" && journal.person != who
 	journal.person = who
 	journal.kept[who] = append(journal.kept[who], journal.kept[""]...)
 	delete(journal.kept, "")

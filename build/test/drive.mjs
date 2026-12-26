@@ -33,18 +33,17 @@ const card = () => ps("(Get-NetAdapter -Name Rah -ErrorAction SilentlyContinue).
 const rahlog = () => existsSync(`${process.env.APPDATA}/Rah/rah.log`) ? readFileSync(`${process.env.APPDATA}/Rah/rah.log`, "utf8") : "";
 
 // A second person who is signed in, with an account made for this. Their program lets a connection fail in the tunnel, over the
-// app's local port, so that the helper has something to write down. At once it says hello to the helper the way the app does, and
-// what the helper answers is the result.
+// app's local port, so that the helper has something to write down. At once it says hello to the helper, first hiding whose program
+// it is and then the way the app does. What the helper answers is the result.
 const them = "C:\\Users\\Public\\rah-second", word = "Aa1!" + randomBytes(5).toString("hex");
 async function second() {
   rmSync(`${them}.txt`, { force: true });
-  writeFileSync(`${them}.ps1`, `try {
-    $p = New-Object IO.Pipes.NamedPipeClientStream '.', 'rah-helper', ([IO.Pipes.PipeAccessRights]'ReadWrite, Synchronize'), ([IO.Pipes.PipeOptions]::None), ([Security.Principal.TokenImpersonationLevel]::Identification), ([IO.HandleInheritability]::None)
-    $p.Connect(5000)
-    curl.exe -s -m 20 -x http://127.0.0.1:21080 http://224.0.0.1:4711/ | Out-Null
-    $w = New-Object IO.StreamWriter $p; $w.WriteLine('{"cmd":"hello"}'); $w.Flush(); $a = (New-Object IO.StreamReader $p).ReadLine()
-  } catch { $a = "$_" }
-  [IO.File]::WriteAllText('${them}.txt', $a)`);
+  writeFileSync(`${them}.ps1`, `curl.exe -s -m 20 -x http://127.0.0.1:21080 http://224.0.0.1:4711/ | Out-Null
+  $a = foreach ($as in 'Anonymous', 'Identification') { try {
+    $p = New-Object IO.Pipes.NamedPipeClientStream '.', 'rah-helper', ([IO.Pipes.PipeAccessRights]'ReadWrite, Synchronize'), ([IO.Pipes.PipeOptions]::None), ([Security.Principal.TokenImpersonationLevel]$as), ([IO.HandleInheritability]::None)
+    $p.Connect(5000); $w = New-Object IO.StreamWriter $p; $w.WriteLine('{"cmd":"hello"}'); $w.Flush(); (New-Object IO.StreamReader $p).ReadLine()
+  } catch { "$as $_" } }
+  [IO.File]::WriteAllText('${them}.txt', "$a")`);
   const no = ps(`$env:TEMP = $env:TMP = 'C:\\Users\\Public'; $who = New-Object Management.Automation.PSCredential '.\\rah-second', (ConvertTo-SecureString '${word}' -AsPlainText -Force); try { Start-Process powershell -Credential $who -WorkingDirectory C:\\ -WindowStyle Hidden -ArgumentList '-NoProfile -ExecutionPolicy Bypass -File ${them}.ps1' -ErrorAction Stop } catch { $_.Exception.Message }`);
   for (let i = 0; i < 90 && !no; i++) {
     try { const a = readFileSync(`${them}.txt`, "utf8"); if (a) return a.replace(/\d+(\.\d+){3}/g, "<address>"); } catch { }
@@ -52,7 +51,7 @@ async function second() {
   }
   return no || "no answer";
 }
-const noLines = a => /^\{"version":"\d+"\}$/.test(a);
+const noLines = a => /\{"version":"\d+"\}$/.test(a) && !a.includes('"log"');
 
 try {
   check("installed files", ["Rah.exe", "wintun.dll", "Uninstall.exe"].every(f => existsSync(`C:/Program Files/Rah/${f}`)));
@@ -152,6 +151,7 @@ try {
   const told = rahlog();
   writeFileSync(`${dir}/rah.log`, told);
   check("the log tells what happened, the helper's part too", ["asked to connect", "shows on", "helper: start done", "lookups since"].every(t => told.includes(t)), `${told.split("\n").length} lines`);
+  check("and what the helper wrote down before anybody was connected", /helper \d+ starts/.test(told));
   check("no lookup came in from the address of other traffic", told && !told.includes("LOOKUPS CAN GET LOST"));
   const open = told.replace(/edge [\d.]+/g, "").match(/(?<![\d.])(?!10\.|127\.|192\.168\.|169\.254\.|172\.(?:1[6-9]|2\d|3[01])\.|1\.1\.1\.1|8\.8\.8\.8|0\.0\.0\.0)\d+\.\d+\.\d+\.\d+/g);
   check("and holds no link, no ID and nobody's address", told && !/:\/\/|[0-9a-f]{8}-[0-9a-f]{4}-/.test(told) && !open, open);

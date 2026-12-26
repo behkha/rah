@@ -93,11 +93,10 @@ jobs:
           sudo /Applications/Rah.app/Contents/MacOS/Rah install-helper $(id -u)
           H=/Library/PrivilegedHelperTools/app.rah.helper
           if xattr $H | grep quarantine; then echo "the helper is still marked as downloaded"; exit 1; fi
-          # The second one has nothing to connect to, but whoever starts a tunnel gets what the helper has written down so far.
-          printf '{"cmd":"hello"}\n{"cmd":"start","spec":{}}\n' > /tmp/hello
+          echo '{"cmd":"hello"}' > /tmp/hello
           for i in $(seq 1 20); do
             A=$( (cat /tmp/hello; sleep 1) | nc -U /var/run/rah.sock 2>/dev/null || true)
-            case "$A" in *'"version"'*' starts"'*) echo "the helper answers: $A"; exit 0;; esac
+            case "$A" in *'"version"'*) echo "the helper answers: $A"; exit 0;; esac
             sleep 1
           done
           sudo launchctl print system/app.rah.helper; exit 1

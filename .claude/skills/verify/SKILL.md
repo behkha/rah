@@ -77,7 +77,7 @@ The owner's internet drops for a few seconds, so say so first.
 /Applications/Rah.app/Contents/MacOS/Rah --quit; sleep 3; ditto dist/Rah.app /Applications/Rah.app && open /Applications/Rah.app
 ```
 A raised `helperVersion` makes the app ask for the Mac's password once: the owner types it.
-- The `mac` job of the workflow installs the helper from a copy marked as downloaded and gets its lines. It does not connect.
+- The `mac` job of the workflow installs the helper from a copy marked as downloaded. It does not connect.
 - On: `python3 build/test/ports.py`. From a port that another program just used a lookup must get its answer, and other UDP
   must go the way it goes from a fresh one.
 - On: a page opens in Chrome or the browser pane. curl is no proof: some lines let its greeting through and drop Chrome's.

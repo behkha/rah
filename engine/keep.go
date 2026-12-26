@@ -529,7 +529,9 @@ func (a *App) start(ctx context.Context, c *conn, s *Spec) error {
 		}
 		if err == nil {
 			c.helper = h
-			_, err = h.ask(ctx, request{Cmd: "start", Spec: s}, 25*time.Second)
+			if _, err = h.ask(ctx, request{Cmd: "begin"}, 5*time.Second); err == nil { // brings what the helper has written down so far
+				_, err = h.ask(ctx, request{Cmd: "start", Spec: s}, 25*time.Second)
+			}
 			return err
 		}
 		if ctx.Err() != nil {
