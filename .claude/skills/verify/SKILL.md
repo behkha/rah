@@ -15,7 +15,7 @@ Pick the checks the change can break, cheapest first. A pass holds only for the 
 | `measure.go`, `search.go`, `setup.go`, `outbound.go`, `link.go`, `scan.go` | 2 |
 | `app.go`, `keep.go`, `find.go`, `api.go`, `store.go`, `log.go` | 3 |
 | `ui/` | 4 |
-| `live.go`, `names*`, `helper*`, `sysproxy*`, `line*`, `main.go`, `build/` | 5 on the Mac, 6 on Windows |
+| `live.go`, `udp.go`, `names*`, `helper*`, `sysproxy*`, `line*`, `main.go`, `build/` | 5 on the Mac, 6 on Windows |
 
 Before you start
 - The installed `/Applications/Rah.app` carries the owner's internet and usually this conversation as well. Never kill it.
@@ -78,7 +78,8 @@ The owner's internet drops for a few seconds, so say so first.
 ```
 A raised `helperVersion` makes the app ask for the Mac's password once: the owner types it.
 - The `mac` job of the workflow installs the helper from a copy marked as downloaded. It does not connect.
-- On: `python3 build/test/ports.py`. A lookup must get its answer from a port that another program just used as well.
+- On: `python3 build/test/ports.py`. From a port that another program just used a lookup must get its answer, and other UDP
+  must go the way it goes from a fresh one.
 - On: a page opens in Chrome or the browser pane. curl is no proof: some lines let its greeting through and drop Chrome's.
 - `curl https://www.cloudflare.com/cdn-cgi/trace` shows the server's country, and
   `dscacheutil -q host -a name www.youtube.com` a real address.
