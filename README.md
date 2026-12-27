@@ -57,8 +57,8 @@ Closing the window leaves the connection on. Rah stays in the menu bar on a Mac 
 - **Ping** shows within seconds which configs answer and how long the way there and back is: of all of them, of a group or of
   a single one. It says nothing about speed, and one that does not answer may still work: only a search tries every setting.
 - **Find the best** asks which configs to test. One tick takes a whole subscription, and the fewer you take, the sooner it is
-  done. Rah remembers the choice and keeps to it when it looks again by itself. If none of them gets through, it offers the
-  others. While Rah is testing a long list, **Choose configs** on the first page cuts it down.
+  done. Rah remembers the choice and keeps to it when it looks again by itself. If none of them gets through on a network, it
+  offers the others there. While Rah is testing a long list, **Choose configs** on the first page cuts it down.
 - A subscription has the name its provider gave it. To choose one yourself, put it behind the address: `https://…#My name`.
 
 ## Good to know

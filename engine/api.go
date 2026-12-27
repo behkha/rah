@@ -249,11 +249,15 @@ func (a *App) Do(ctx context.Context, q Ask) (r Answer) {
 			a.StopFind() // one that looks at others
 		}
 		a.Find()
-	case "all": // the configs that were left out as well, after none of the chosen ones got through
-		a.store.change(func(d *data) { d.Chosen = nil })
+	case "all": // on this network the others as well, after none of the chosen ones got through. Elsewhere the choice stays
 		a.mu.Lock()
-		waits := a.want && a.phase != On
+		here, waits := a.id.Key, a.want && a.phase != On
 		a.mu.Unlock()
+		a.store.change(func(d *data) {
+			if n := d.Networks[here]; n != nil {
+				n.All = true
+			}
+		})
 		if a.StopFind(); waits {
 			a.Retry()
 		} else {

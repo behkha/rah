@@ -419,7 +419,11 @@ func (a *App) improve(ctx context.Context, c *conn, o *offer) {
 	if now.Config == best.Config {
 		text = "Found a better way for " + best.Name + "."
 	}
-	a.set(func() { a.note = &Note{Kind: "good", Text: text + gain(now.M, best.M)} })
+	said := &Note{Kind: "good", Text: text + gain(now.M, best.M)}
+	if o.along == best.Config { // only a better way for the one in use: the person asked about the others
+		said = stays(best, picks)
+	}
+	a.set(func() { a.note = said })
 }
 
 // stays says what came of a search among configs the person chose, when the one in use, which was not among them, is still the

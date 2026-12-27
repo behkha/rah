@@ -29,6 +29,7 @@ type Network struct {
 	Picks   []Pick    `json:"picks"`           // best first, one per config, then spare addresses of the winner
 	Dead    []string  `json:"dead,omitempty"`  // configs that did not answer in the last full search
 	Pinned  string    `json:"pinned,omitempty"`
+	All     bool      `json:"all,omitempty"` // searches look at every config here: none of the chosen ones got through
 	Checked time.Time `json:"checked"`
 }
 

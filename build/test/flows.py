@@ -143,6 +143,8 @@ if HALF == "wishes":
     show("only a dead config chosen: said so, and the others offered", s and s["want"] and s["note"]["do"] == "all", t, s and s["note"]["text"])
     do("all")
     connected("then with all of them")
+    s, kept = state(), json.loads((DATA / "state.json").read_text()).get("chosen")
+    show("here all count from now on, elsewhere the choice does", kept and list(kept.values()) == [[key]] and all(c["chosen"] for c in s["configs"]))
     do("use", key=key)
     s, t = until(lambda s: s["note"] and s["phase"] == "off", 60)
     show("a pinned dead config is named, and tried again later", s and s["want"], t, s and s["note"]["text"])

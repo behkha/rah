@@ -75,11 +75,17 @@ func (a *App) Choose(keys []string) {
 			part[c.Link.Sub] = append(list, c.Key)
 		}
 	}
-	a.store.change(func(d *data) { d.Chosen = part })
+	a.store.change(func(d *data) {
+		d.Chosen = part
+		for _, n := range d.Networks {
+			n.All = false
+		}
+	})
 }
 
 // chosen lists the configs searches look at, and says whether others are left out. Call with mu held.
 func (a *App) chosen() (list []*Config, part bool) {
+	n, _ := a.store.network(a.id.Key)
 	a.store.read(func(d *data) {
 		on := map[string]bool{}
 		for _, keys := range d.Chosen {
@@ -93,7 +99,7 @@ func (a *App) chosen() (list []*Config, part bool) {
 			}
 		}
 	})
-	if len(list) == 0 { // nothing of it is left, after a subscription has changed for example
+	if n.All || len(list) == 0 { // or nothing of the choice is left, after a subscription has changed for example
 		return a.configs, false
 	}
 	return list, len(list) < len(a.configs)
