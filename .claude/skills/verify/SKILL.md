@@ -64,8 +64,9 @@ go build -o /tmp/rah-dev . && mkdir -p /tmp/rah-data && RAH_DATA=/tmp/rah-data /
 
 ### An update
 Without a version that is out: stop the app under test, put a `Rah.dmg` into `update/99.0.0/` of its data folder and into its
-`state.json` `"release": {"version": "99.0.0", "notes": "- **New:** …", "size": …, "hash": "<its SHA-256>"}`. It is offered at the
-next start. Without the file there is something to download, which fails: GitHub has no such version.
+`state.json` `"looked": "<now, like 2026-12-27T12:00:00Z>"` and `"release": {"version": "99.0.0", "notes": "- **New:** …", "size": …,
+"hash": "<its SHA-256>"}`. It is offered at the next start. Without `looked` the app asks GitHub after some 15 seconds, hears of no
+such version and throws both away. Without the file there is something to download, which fails for the same reason.
 
 ### The logo
 `go run ./cmd/icons` writes every icon file, on any system. Then `go run github.com/tc-hib/go-winres@latest make --arch amd64`,
