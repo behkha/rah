@@ -614,7 +614,8 @@ func (a *App) fetchSub(ctx context.Context, u string) (out []string, name string
 	return out, title(res.Header.Get("Profile-Title"), text), nil
 }
 
-// refreshSubs reloads the subscriptions once a day, and those that never loaded every quarter of an hour.
+// refreshSubs reloads the subscriptions once a day, and those that never loaded every quarter of an hour. One whose name was
+// never asked for comes from a version that did not know names, and is due as well.
 func (a *App) refreshSubs() {
 	a.mu.Lock()
 	ready := a.known && a.reach == ReachWorld && time.Since(a.subsTry) > 15*time.Minute
@@ -625,7 +626,7 @@ func (a *App) refreshSubs() {
 	var due []string
 	a.store.read(func(d *data) {
 		for _, u := range d.Subs {
-			if len(d.SubLinks[u]) == 0 || time.Since(d.SubsAt) > 24*time.Hour {
+			if _, asked := d.SubNames[u]; !asked || len(d.SubLinks[u]) == 0 || time.Since(d.SubsAt) > 24*time.Hour {
 				due = append(due, u)
 			}
 		}
