@@ -71,7 +71,7 @@ Closing the window leaves the connection on. Rah stays in the menu bar on a Mac 
 - **Everything else skips the tunnel** turns it round: then only the apps and sites you chose use it.
 - Iranian sites skip the tunnel also for an app that uses it. Give such a site a rule of its own, or turn that off.
 - Rah knows an app by its name, so a rule holds after an update. A program that is not in the list can be typed in: `ssh`, or
-  `curl`. On a Mac a rule for Terminal is also for what you start there.
+  `curl`. On a Mac type the name Activity Monitor shows, `Python` for `python3`. A rule for Terminal is also for what you start there.
 - A site is known by its name in the request. Programs that send none, `ssh` for example, only follow rules for apps and addresses.
 - While **Cover the whole computer** is off, only browsers and similar apps follow the rules.
 - Names are looked up through the tunnel, so sites with servers all over the world may answer an app that skips it from far away.
