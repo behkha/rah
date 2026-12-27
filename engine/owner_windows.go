@@ -6,9 +6,19 @@ import (
 	"strings"
 	"unsafe"
 
+	xnet "github.com/xtls/xray-core/common/net"
 	"golang.org/x/sys/windows"
 	"golang.org/x/sys/windows/registry"
 )
+
+// program finds the one that a flow comes from. Windows keeps a list by port, so where the flow goes does not matter.
+func program(from, to xnet.Destination) (pid int, path string) {
+	pid, _, path, err := xnet.FindProcess(to.Network.SystemString(), from.Address.IP().String(), uint16(from.Port), "", 0)
+	if err != nil {
+		return 0, ""
+	}
+	return pid, path
+}
 
 // processes calls f for every process until it says no.
 func processes(f func(*windows.ProcessEntry32) bool) {

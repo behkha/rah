@@ -53,13 +53,13 @@ func (o *owners) way(from, to xnet.Destination) string {
 		return ""
 	}
 	if to.Network != xnet.Network_UDP {
-		return o.find("tcp", from, to)
+		return o.find(from, to)
 	}
 	o.mu.Lock()
 	s, known := o.last[from]
 	o.mu.Unlock()
 	if !known || time.Since(s.at) > quietPort {
-		s.way = o.find("udp", from, to)
+		s.way = o.find(from, to)
 	}
 	s.at = time.Now()
 	o.mu.Lock()
@@ -71,15 +71,14 @@ func (o *owners) way(from, to xnet.Destination) string {
 	return s.way
 }
 
-func (o *owners) find(network string, from, to xnet.Destination) string {
-	there, port := "", xnet.Port(0)
-	if to.Address.Family().IsIP() && !from.Address.IP().IsLoopback() { // from there the connection is one to the local port
-		there, port = to.Address.IP().String(), to.Port
+func (o *owners) find(from, to xnet.Destination) string {
+	if from.Address.IP().IsLoopback() || !to.Address.Family().IsIP() { // from there the connection is one to the local port
+		to = xnet.Destination{Network: to.Network}
 	}
 	t0 := time.Now()
-	pid, _, path, err := xnet.FindProcess(network, from.Address.IP().String(), uint16(from.Port), there, uint16(port))
-	heard.owner(time.Since(t0), err == nil)
-	if err != nil {
+	pid, path := program(from, to)
+	heard.owner(time.Since(t0), path != "")
+	if path == "" {
 		return ""
 	}
 	if way := o.of(path); way != "" {
