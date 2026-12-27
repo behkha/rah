@@ -78,8 +78,12 @@ type tested struct {
 
 var errNothingPasses = errors.New("none of the configs gets through on this line")
 
+// searchTakes is how many seconds a search takes as a rule: at least, and more for each config.
+var searchTakes = [2]float64{90, 4}
+
 func newSearch(line Line, plain dialFunc, configs []*Config, net Network, saver bool) *search {
-	s := &search{line: line, plain: plain, saver: saver, prefer: net.Picks, est: [stages]float64{10, 14, 45, 60}, ech: map[string]string{}}
+	n := float64(len(configs)) // the sum is searchTakes; each stage puts its own part right once it knows more
+	s := &search{line: line, plain: plain, saver: saver, prefer: net.Picks, est: [stages]float64{6 + .6*n, 14 + .4*n, 10 + 3*n, 60}, ech: map[string]string{}}
 	for _, p := range net.Picks {
 		if isCloudflare(p.Addr) && !slices.Contains(s.known, p.Addr) {
 			s.known = append(s.known, p.Addr)

@@ -2,7 +2,11 @@ package engine
 
 import (
 	"context"
+	"fmt"
+	"regexp"
 	"slices"
+	"strings"
+	"unicode"
 )
 
 // Config is one of the person's configs with everything known about where it can be reached. Links that differ only in
@@ -13,6 +17,39 @@ type Config struct {
 	Link  *Link
 	Front bool
 	Addrs []string // Cloudflare addresses from the links, or the server's own address
+	Land  string   // the country its name speaks of, empty when it speaks of none
+}
+
+var (
+	flags      = regexp.MustCompile(`[\x{1F1E6}-\x{1F1FF}]{2}`) // a flag is two letters of a kind of their own
+	shortNames = map[string]string{"USA": "US", "UK": "GB", "UAE": "AE"}
+)
+
+// land reads the country out of a config's name: from a flag, else from a country's name, else from its code in capitals.
+func land(name string) string {
+	var found []string
+	for _, f := range flags.FindAllString(name, -1) {
+		r := []rune(f)
+		code := string([]rune{r[0] - 0x1F1E6 + 'A', r[1] - 0x1F1E6 + 'A'})
+		found = append(found, first(countryNames[code], code))
+	}
+	words := strings.FieldsFunc(name, func(r rune) bool { return !unicode.IsLetter(r) })
+	for i, w := range words {
+		for _, n := range countryNames {
+			if strings.EqualFold(w, n) || i > 0 && strings.EqualFold(words[i-1]+" "+w, n) {
+				found = append(found, n)
+			}
+		}
+	}
+	for _, w := range words {
+		found = append(found, countryNames[first(shortNames[w], w)])
+	}
+	for _, n := range found {
+		if n != "" && n != countryNames["IR"] { // beside another country it is the relay on the way, not where the config leads
+			return n
+		}
+	}
+	return first(found...)
 }
 
 // gather groups links into configs. plain is used to look up server names and may be nil when offline.
@@ -52,7 +89,7 @@ func gather(ctx context.Context, links []*Link, plain dialFunc, resolved map[str
 		key := l.Key()
 		c := byKey[key]
 		if c == nil {
-			c = &Config{Key: key, Name: l.Name, Link: l, Front: front}
+			c = &Config{Key: key, Name: l.Name, Link: l, Front: front, Land: land(l.Name)}
 			byKey[key] = c
 			out = append(out, c)
 		} else if c.Name != l.Name {
@@ -67,12 +104,13 @@ func gather(ctx context.Context, links []*Link, plain dialFunc, resolved map[str
 		}
 	}
 	// Two configs of the same name cannot be told apart in a list.
-	seen := map[string]int{}
+	taken := map[string]bool{}
 	for _, c := range out {
-		seen[c.Name]++
-		if n := seen[c.Name]; n > 1 {
-			c.Name = c.Name + " " + string(rune('0'+min(n, 9)))
+		name := c.Name
+		for n := 2; taken[c.Name]; n++ {
+			c.Name = fmt.Sprintf("%s %d", name, n)
 		}
+		taken[c.Name] = true
 	}
 	return out
 }

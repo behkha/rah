@@ -36,8 +36,10 @@ type data struct {
 	Links      []string            `json:"links"`
 	Subs       []string            `json:"subs,omitempty"`
 	SubLinks   map[string][]string `json:"subLinks,omitempty"`
+	SubNames   map[string]string   `json:"subNames,omitempty"` // what their providers call them
 	SubsAt     time.Time           `json:"subsAt"`
 	Hidden     []string            `json:"hidden,omitempty"` // subscription links the person removed
+	Chosen     map[string][]string `json:"chosen,omitempty"` // which configs searches look at, see Choose
 	Networks   map[string]*Network `json:"networks"`
 	LastKey    string              `json:"lastKey,omitempty"`
 	Resolved   map[string]string   `json:"resolved,omitempty"` // server name -> last address that worked
@@ -84,6 +86,9 @@ func OpenStore(dir string) (*Store, error) {
 	}
 	if s.d.SubLinks == nil {
 		s.d.SubLinks = map[string][]string{}
+	}
+	if s.d.SubNames == nil {
+		s.d.SubNames = map[string]string{}
 	}
 	return s, nil
 }
@@ -148,20 +153,24 @@ func (s *Store) read(f func(*data)) {
 
 // configs returns every usable link once: the ones added by hand, then those of the subscriptions.
 func (s *Store) configs() []*Link {
-	var raw []string
+	type listed struct{ raw, sub string }
+	var all []listed
 	s.read(func(d *data) {
-		raw = append(raw, d.Links...)
+		for _, l := range d.Links {
+			all = append(all, listed{raw: l})
+		}
 		for _, u := range d.Subs {
 			for _, l := range d.SubLinks[u] {
 				if !slices.Contains(d.Hidden, l) {
-					raw = append(raw, l)
+					all = append(all, listed{l, u})
 				}
 			}
 		}
 	})
 	var out []*Link
-	for _, r := range raw {
-		if l, err := ParseLink(r); err == nil {
+	for _, x := range all {
+		if l, err := ParseLink(x.raw); err == nil {
+			l.Sub = x.sub
 			out = append(out, l)
 		}
 	}

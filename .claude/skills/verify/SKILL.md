@@ -13,7 +13,7 @@ Pick the checks the change can break, cheapest first. A pass holds only for the 
 |---|---|
 | anything | 1 |
 | `measure.go`, `search.go`, `setup.go`, `outbound.go`, `link.go`, `scan.go` | 2 |
-| `app.go`, `keep.go`, `find.go`, `api.go`, `store.go`, `log.go` | 3 |
+| `app.go`, `keep.go`, `find.go`, `ping.go`, `config.go`, `api.go`, `store.go`, `log.go` | 3 |
 | `ui/` | 4 |
 | `live.go`, `udp.go`, `names*`, `helper*`, `sysproxy*`, `line*`, `main.go`, `build/` | 5 on the Mac, 6 on Windows |
 
@@ -42,7 +42,7 @@ LABDNS=google LAB=names /tmp/rah-lab configs.txt    # names as programs get them
 ```bash
 python3 build/test/flows.py
 ```
-About eight minutes. Every line must say PASS. Data races are counted; the known ones are all inside xray-core.
+About ten minutes. Every line must say PASS. Data races are counted; the known ones are all inside xray-core.
 - Beside the installed app the very first connection takes 31 s: both want port 21080 (issue 7). It is not a slow search.
 - On a weak line failures say nothing about the app. A far end on this computer takes the operator out of it:
 ```bash
@@ -59,6 +59,8 @@ go build -o /tmp/rah-dev . && mkdir -p /tmp/rah-data && RAH_DATA=/tmp/rah-data /
 - Then `build/test/pages.swift` (how: at its top). It measures every page in the Mac's own web engine, which lays some
   things out differently: 26 px of a page were once off the window there and nowhere else.
 - For full pages copy the owner's `state.json` into that folder and delete it afterwards: it holds the links.
+- Look at the list and at "Find the best" with one source of configs and with several, with a dozen and with more than fifty:
+  what is sorted into groups, and which of them are open, depends on it.
 
 ### The code for a phone
 After a change to `ForOtherApps`, `fragment` or `xmux`: V2Box on the Mac reads a link the way it does on the iPhone.
@@ -88,8 +90,8 @@ A raised `helperVersion` makes the app ask for the Mac's password once: the owne
 
 ## 6. Windows
 Push. `.github/workflows/windows.yml` builds the installer on a real Windows machine, installs it, and
-`build/test/drive.mjs` works its window: helper, connect, names, UDP, a second person signed in, search, DNS, crash, resume,
-browsers only, another program in the helper's place, uninstall.
+`build/test/drive.mjs` works its window: helper, connect, names, UDP, a second person signed in, search, ping, a search over
+some configs, DNS, crash, resume, browsers only, another program in the helper's place, uninstall.
 ```bash
 gh run watch -R behkha/rah --exit-status $(gh run list -R behkha/rah -L1 --json databaseId -q '.[0].databaseId')
 gh run download -R behkha/rah -n report -D /tmp/rah-report

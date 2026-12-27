@@ -31,17 +31,26 @@
     </dl>
     <div>
       <div class="row both"><span id="cfg"></span><button class="sbtn sq" id="tophone" title="Send to phone"><svg class="ic"><use href="#qr-i"/></svg></button><button class="v" id="toconfigs">All configs <svg class="ic"><use href="#chev-i"/></svg></button></div>
-      <div class="foot" id="foot"><span id="checked"></span><button class="sbtn" id="find"></button></div>
+      <div class="foot" id="foot"><span id="checked"></span><button class="sbtn" id="fewer">Choose configs</button><button class="sbtn" id="find"></button></div>
       <div class="note" id="note" role="status" hidden><span id="notetext"></span><button class="sbtn" id="noteact"></button><button class="ib" id="noteoff" aria-label="Dismiss"><svg class="ic"><use href="#off-i"/></svg></button></div>
     </div>
   </section>
 </main>
 
 <main id="configs" class="page sub" hidden>
-  <div class="head"><h2>Configs</h2><button class="sbtn" id="toadd">Add</button></div>
-  <div class="cols" id="cols"><span></span><span>down</span><span>up</span><span>opens</span></div>
-  <div class="scroll" id="list"></div>
+  <div class="head"><h2>Configs</h2><span class="v"><button class="sbtn" id="ping"></button><button class="sbtn" id="toadd">Add</button></span></div>
+  <div class="cols" id="cols"><label class="by"><select aria-label="Group the configs"></select><svg class="ic"><use href="#chev-i"/></svg></label><span>down</span><span>up</span><span>opens</span><span class="ping">ping</span></div>
+  <div class="scroll list" id="list"></div>
   <div class="blk" id="pick"></div>
+</main>
+
+<main id="choose" class="page sub" hidden>
+  <div class="head"><h2>Find the best</h2></div>
+  <p class="said">Only the ticked configs are tested, now and when Rah looks again by itself.</p>
+  <div class="row"><label class="by"><select aria-label="Group the configs"></select><svg class="ic"><use href="#chev-i"/></svg></label><span class="v" id="quick"></span></div>
+  <div class="scroll list" id="ticks"></div>
+  <p class="said" id="takes"></p>
+  <button class="cbtn wide" id="dofind"></button>
 </main>
 
 <main id="add" class="page sub" hidden>

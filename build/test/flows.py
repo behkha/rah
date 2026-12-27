@@ -5,7 +5,7 @@
 
 It builds the development server with the race detector and talks to it as the window does. In that mode the app changes
 nothing on the computer: no helper, no proxy setting, no name server. The connections it makes are real, so it needs
-links that work on the present network. Two halves run beside each other, each with a server of its own: about four
+links that work on the present network. Two halves run beside each other, each with a server of its own: about six
 minutes."""
 import base64, ipaddress, json, os, pathlib, re, subprocess, sys, tempfile, threading, time, urllib.parse, urllib.request
 
@@ -94,6 +94,12 @@ def add_links():
 if HALF == "wishes":
     r = do("add", text="http://example.com/sub")
     show("a subscription over http is refused", r["bad"] and not state()["subs"], 0, r["bad"] and r["bad"][0]["reason"])
+    t = time.time()
+    r = do("add", text="https://192.0.2.7/sub#My 100%")
+    s = state()
+    show("one that does not load is kept, under the name behind its #", "did not load" in r["error"] and [x["name"] for x in s["subs"]] == ["My 100%"], time.time() - t, s["subs"])
+    do("removesub", key=s["subs"][0]["key"])
+    show("and can be removed", not state()["subs"])
 
     do("add", text=DEAD)
     do("connect")
@@ -130,6 +136,13 @@ if HALF == "wishes":
     threading.Thread(target=lambda: do("add", text=DEAD)).start()
     connected("configs change while connecting")
     key = nobody()
+    off()
+    do("find", keys=[key])
+    do("connect")
+    s, t = until(lambda s: s["note"] and s["phase"] == "off", 120)
+    show("only a dead config chosen: said so, and the others offered", s and s["want"] and s["note"]["do"] == "all", t, s and s["note"]["text"])
+    do("all")
+    connected("then with all of them")
     do("use", key=key)
     s, t = until(lambda s: s["note"] and s["phase"] == "off", 60)
     show("a pinned dead config is named, and tried again later", s and s["want"], t, s and s["note"]["text"])
@@ -167,11 +180,26 @@ if HALF == "search":
     s = state()
     show("on the winner", s["phase"] == "on" and s["now"]["name"] == s["configs"][0]["name"], 0, (s["now"]["name"], s["note"] and s["note"]["text"]))
 
+    do("ping")
+    s, t = until(lambda s: not any(c.get("pinging") for c in s["configs"]), 60)
+    show("every config has an answer to a ping or none, the one in use has one", s and all(c.get("ping") for c in s["configs"]) and next(c for c in s["configs"] if c["current"])["ping"] > 0, t, s and [c["ping"] for c in s["configs"]])
+    known = {c["key"]: c["down"] for c in s["configs"] if c["state"] == "ok" and not c["current"]}
+    some = list(known)[-1:]
+    do("find", keys=some)
+    s, t = until(lambda s: s["find"], 10)
+    show("a search over one chosen config, the one in use beside it", s and len(s["find"]["rows"]) == len(some) + 1, t)
+    show("no ping meanwhile", do("ping").get("error"))
+    s, t = until(lambda s: not s["find"], 300)
+    show("what is known about the others stays", s and all(c["down"] == known[c["key"]] for c in s["configs"] if c["key"] in known and c["key"] not in some) and sum(c["chosen"] for c in s["configs"]) == len(some), t, s and s["note"] and s["note"]["text"])
+
     # One used to crash the core, the other to keep it busy for ever.
     hostile = ["vless://11111111-1111-4111-8111-111111111111@192.0.2.8:443?type=tcp&security=reality&pbk=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA&sni=x.com&spx=%2F%25zz#spider",
                "vless://11111111-1111-4111-8111-111111111111@192.0.2.9:443?type=xhttp&security=tls&sni=x.com&extra=%7B%22sessionIDTable%22%3A%22abcdefgh%22%2C%22sessionIDLength%22%3A%221-2147483647%22%7D#endless"]
     do("add", text="\n".join(hostile))
-    do("find")
+    do("ping")
+    time.sleep(6)
+    show("two hostile links do not bring it down with a ping", state()["phase"] == "on")
+    do("find", keys=[c["key"] for c in state()["configs"]])
     time.sleep(20)
     s = state()
     show("two hostile links do not bring it down", s["phase"] == "on" and s["find"])

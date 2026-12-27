@@ -24,6 +24,7 @@ type Link struct {
 	Port     int    `json:"port"`
 	Network  string `json:"network"`  // tcp, ws, grpc, xhttp, httpupgrade, hysteria
 	Security string `json:"security"` // none, tls, reality
+	Sub      string `json:"-"`        // address of the subscription it came with, empty when it was added by hand
 
 	secret, sni, host, path, serviceName, mode, alpn, fp, flow, headerType, encryption string
 	publicKey, shortID, spiderX, mldsa                                                 string
@@ -223,14 +224,20 @@ func parseShadowsocks(raw string) (*Link, error) {
 		secret: password, cipher: method}, nil
 }
 
+// plainText is a pasted text or a subscription answer, taken out of its Base64 if it is in one.
+func plainText(text string) string {
+	if !strings.Contains(text, "://") {
+		if data, err := decodeBase64(strings.Join(strings.Fields(text), "")); err == nil {
+			return string(data)
+		}
+	}
+	return text
+}
+
 // ParseLinks reads every config link in a pasted text or a subscription answer (plain or base64). Lines that
 // look like a link but cannot be used come back in bad, with the reason.
 func ParseLinks(text string) (links []*Link, bad []BadLine) {
-	if !strings.Contains(text, "://") {
-		if data, err := decodeBase64(strings.Join(strings.Fields(text), "")); err == nil {
-			text = string(data)
-		}
-	}
+	text = plainText(text)
 	seen := map[string]bool{}
 	for _, line := range strings.Split(text, "\n") {
 		line = strings.TrimSpace(line)
@@ -307,17 +314,20 @@ func (l *Link) CanFront() bool {
 	return cfHTTPPorts[l.Port]
 }
 
-// Label describes the link by what it is, for configs that carry several names.
-func (l *Link) Label() string {
-	kind := map[string]string{"grpc": "gRPC", "ws": "WebSocket", "hysteria": "Hysteria2"}[l.Network]
+// Kind is the sort of connection it makes, in the word people know it by.
+func (l *Link) Kind() string {
 	switch {
 	case l.Security == "reality":
-		kind = "REALITY"
+		return "REALITY"
 	case l.Protocol == "ss":
-		kind = "Shadowsocks"
+		return "Shadowsocks"
 	}
-	return fmt.Sprintf("%s %d", first(kind, l.Network), l.Port)
+	return map[string]string{"tcp": "TCP", "ws": "WebSocket", "grpc": "gRPC", "xhttp": "XHTTP", "httpupgrade": "HTTPUpgrade",
+		"hysteria": "Hysteria2"}[l.Network]
 }
+
+// Label describes the link by what it is, for configs that carry several names.
+func (l *Link) Label() string { return fmt.Sprintf("%s %d", l.Kind(), l.Port) }
 
 // ForOtherApps is the link's text for one route, with its settings, to use in another app. What a link cannot carry
 // (mux, and in a vmess link the fragment) is said beside it.

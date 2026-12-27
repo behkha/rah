@@ -131,7 +131,12 @@ func identify(ip, country string) Identity {
 
 var countryNames = map[string]string{"TR": "Turkey", "AE": "Emirates", "DE": "Germany", "NL": "Netherlands", "US": "United States",
 	"GB": "United Kingdom", "FR": "France", "AM": "Armenia", "GE": "Georgia", "IQ": "Iraq", "QA": "Qatar", "OM": "Oman",
-	"IT": "Italy", "ES": "Spain", "AT": "Austria", "CA": "Canada", "SE": "Sweden", "FI": "Finland", "IR": "Iran"}
+	"IT": "Italy", "ES": "Spain", "AT": "Austria", "CA": "Canada", "SE": "Sweden", "FI": "Finland", "IR": "Iran",
+	"AU": "Australia", "AZ": "Azerbaijan", "BE": "Belgium", "BG": "Bulgaria", "BH": "Bahrain", "BR": "Brazil", "CH": "Switzerland",
+	"CY": "Cyprus", "CZ": "Czechia", "DK": "Denmark", "EE": "Estonia", "GR": "Greece", "HK": "Hong Kong", "HU": "Hungary", "IE": "Ireland",
+	"IL": "Israel", "IN": "India", "IS": "Iceland", "JP": "Japan", "KR": "Korea", "KW": "Kuwait", "KZ": "Kazakhstan", "LT": "Lithuania",
+	"LU": "Luxembourg", "LV": "Latvia", "MD": "Moldova", "NO": "Norway", "PL": "Poland", "PT": "Portugal", "RO": "Romania", "RS": "Serbia",
+	"RU": "Russia", "SA": "Saudi Arabia", "SG": "Singapore", "SK": "Slovakia", "TW": "Taiwan", "UA": "Ukraine", "ZA": "South Africa"}
 
 // tidyName turns a registry line such as "RESPINA-AS Respina Networks & Beyond PJSC" into a short name.
 func tidyName(d string) string {

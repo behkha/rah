@@ -4,7 +4,7 @@ Rah connects a Mac or a Windows 11 computer through your own proxy configs. It s
 config with the settings that suit it there, connects with the fastest and remembers it. On another network it does the
 same again by itself.
 
-![Rah connected on Irancell, and its list of configs with speeds. The configs are examples.](docs/window.png)
+![Rah connected on Irancell, and its configs in groups with speeds and pings. The configs are examples.](docs/window.png)
 
 Rah comes without a server. You need a config link (`vless`, `vmess`, `trojan`, `hysteria2` or `ss`) or the `https://`
 address of a subscription, from a server of your own or from someone who shares theirs with you.
@@ -46,6 +46,19 @@ minutes and downloads test files, so think twice on expensive mobile data; **Sto
 
 Closing the window leaves the connection on. Rah stays in the menu bar on a Mac and by the clock on Windows.
 
+## Many configs
+
+![Configs by country with their pings, and the choice of what to test. The configs are examples.](docs/groups.png)
+
+- **All configs** sorts them into groups: by subscription, by country or by type. Click a group’s name to fold it up or down.
+  The country comes from the config’s name.
+- **Ping** shows within seconds which configs answer and how long the way there and back is: of all of them, of a group or of
+  a single one. It says nothing about speed, and one that does not answer may still work: only a search tries every setting.
+- **Find the best** asks which configs to test. One tick takes a whole subscription, and the fewer you take, the sooner it is
+  done. Rah remembers the choice and keeps to it when it looks again by itself. If none of them gets through, it offers the
+  others. While Rah is testing a long list, **Choose configs** on the first page cuts it down.
+- A subscription has the name its provider gave it. To choose one yourself, put it behind the address: `https://…#My name`.
+
 ## Good to know
 
 - For your phone, click the code sign beside the config’s name and scan the code with the phone’s own app, V2Box 10.2 on an
@@ -56,7 +69,7 @@ Closing the window leaves the connection on. Rah stays in the menu bar on a Mac 
 - Rah asks Cloudflare for your public address to see which operator you are on, and public DNS servers for names. Speed is
   measured through your configs, with test files from CacheFly, Google, kernel.org and Mozilla and uploads to Cloudflare.
   While it is connected it opens an empty page at Google every 15 seconds, and once a minute one at Google or Cloudflare,
-  to see that the connection works.
+  to see that the connection works. A ping opens that page at Google through each config.
 - If the connection drops or a site stays dead, `rah.log` in the folder of your links (see [Remove it](#remove-it)) says what
   happened. It holds no links, keys, server addresses or visited sites, so you can send it to whoever helps you.
 - A config link works like a password. Never post one, not even in an issue here.
@@ -77,7 +90,8 @@ to the Trash. Your links stay in `~/Library/Application Support/Rah` until you d
 
 - `engine/` everything but the window. Xray-core is built in as a library.
   - `link.go`, `setup.go`, `outbound.go`: what a link says, which settings to try on it, what the core gets.
-  - `measure.go`, `search.go`, `find.go`: one trial, a whole search, searches beside a running connection.
+  - `measure.go`, `search.go`, `find.go`: one trial, a whole search, searches beside a running connection and what they look at.
+  - `ping.go`: whether configs answer, and how long the way is.
   - `app.go`, `keep.go`, `live.go`: following the network, holding the connection to what the person wants, the tunnel.
   - `names*.go`, `sysproxy_*.go`, `store.go`, `api.go`: DNS, browsers only, saved results, what the window asks for.
   - `log.go`: what goes into the log, and what is taken out of it first.

@@ -93,7 +93,7 @@ func (a *App) step(ctx context.Context, c *conn) time.Duration {
 		c.key, c.lineNo, c.redo = key, lineNo, redo
 		return a.establish(ctx, c)
 	case offer != nil && offer.key == key && offer.lineNo == lineNo:
-		a.improve(ctx, c, offer.picks)
+		a.improve(ctx, c, offer)
 		return healthEvery
 	}
 	return a.health(ctx, c)
@@ -133,8 +133,8 @@ func (a *App) establish(ctx context.Context, c *conn) time.Duration {
 		c.down()
 		return a.failed(ctx, c, &Note{Kind: "warn", Text: capital(err.Error()) + ".", Label: "Try again", Do: "retry"})
 	}
-	if pinned == nil && time.Since(n.Checked) > freshFor {
-		a.search(false) // returns at once; does nothing when one runs already
+	if pinned == nil && (time.Since(n.Checked) > freshFor || !p.When.IsZero() && time.Since(p.When) > freshFor) {
+		a.search(false, false) // returns at once; does nothing when one runs already
 	}
 	return healthEvery
 }
@@ -277,7 +277,8 @@ func knockOnce(ctx context.Context, r Route, iface string) bool {
 // explain finds out why nothing gets through, in words a person can use.
 func (a *App) explain(ctx context.Context) *Note {
 	a.mu.Lock()
-	plain, configs, name := a.plain, a.configs, a.id.Name
+	plain, name := a.plain, a.id.Name
+	configs, part := a.chosen()
 	a.mu.Unlock()
 	seen, down := map[string]bool{}, 0
 	for _, c := range configs {
@@ -288,15 +289,19 @@ func (a *App) explain(ctx context.Context) *Note {
 		seen[d] = true
 		switch siteState(ctx, plain.Dial, knownEdges[0], d) {
 		case "blocked":
-			return &Note{Kind: "warn", Text: "Cloudflare has shut the domain " + d + ". Its configs need a new domain."}
+			n := &Note{Kind: "warn", Text: "Cloudflare has shut the domain " + d + ". Its configs need a new domain."}
+			if part {
+				n.Label, n.Do = "Try all", "all"
+			}
+			return n
 		case "down":
 			down++
 		}
 	}
-	if down > 0 {
+	if down > 0 && !part {
 		return &Note{Kind: "warn", Text: "Your server doesn’t answer. The line itself is fine.", Label: "Try again", Do: "retry"}
 	}
-	return &Note{Kind: "warn", Text: "None of your configs gets through on " + name + ".", Label: "Try again", Do: "retry"}
+	return noneOf(part, "gets through on "+name, "retry")
 }
 
 // health asks for a page through the running connection. When that stops working it moves to the next good route; when
@@ -341,7 +346,7 @@ func (a *App) health(ctx context.Context, c *conn) time.Duration {
 			note("pages take %.2f s, %.2f when it was measured: the best routes are tested again", median(c.recent), now.M.Open)
 			c.recent = nil
 			a.set(func() { a.rechecks = time.Now() })
-			a.search(true)
+			a.search(true, false)
 		}
 		return healthEvery
 	}
@@ -384,9 +389,9 @@ func (a *App) mayMove(key string) bool {
 
 // improve moves a running connection to the winner of a search when that is clearly better than what is in use, or when
 // what is in use did not pass.
-func (a *App) improve(ctx context.Context, c *conn, picks []Pick) {
+func (a *App) improve(ctx context.Context, c *conn, o *offer) {
 	a.mu.Lock()
-	now := a.now
+	now, picks := a.now, o.picks
 	a.mu.Unlock()
 	if now == nil || len(picks) == 0 || !a.mayMove(c.key) || a.has(picks[0].Config) == nil {
 		return
@@ -398,6 +403,9 @@ func (a *App) improve(ctx context.Context, c *conn, picks []Pick) {
 		}
 	}
 	if best.same(*now) || best.M.Score() > 0.85*score {
+		if o.along == now.Config {
+			a.set(func() { a.note = stays(*now, picks) })
+		}
 		return
 	}
 	note("the search has something better, score %.1f against %.1f", best.M.Score(), score)
@@ -412,6 +420,17 @@ func (a *App) improve(ctx context.Context, c *conn, picks []Pick) {
 		text = "Found a better way for " + best.Name + "."
 	}
 	a.set(func() { a.note = &Note{Kind: "good", Text: text + gain(now.M, best.M)} })
+}
+
+// stays says what came of a search among configs the person chose, when the one in use, which was not among them, is still the
+// best.
+func stays(now Pick, picks []Pick) *Note {
+	for _, p := range picks {
+		if p.Config != now.Config {
+			return &Note{Text: fmt.Sprintf("%s is the best of them, but not clearly faster than %s.", p.Name, now.Name), Label: "Use it", Do: "use", Key: p.Config}
+		}
+	}
+	return noneOf(true, "got through in this search", "")
 }
 
 // gain names what got better by the most.

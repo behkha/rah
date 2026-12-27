@@ -9,7 +9,7 @@ const text = (id, t) => { if ($(id).textContent !== t) $(id).textContent = t; };
 const big = (id, t) => { text(id, t); $(id).classList.toggle("long", t.length > 11); };
 const use = (id, name) => $(id).setAttribute("href", `#${name}-i`);
 
-let S = null, page = "home", back = [], opened = "", silentOpen = false, netKey = "", adding = false, noteTimer = 0;
+let S = null, page = "home", back = [], opened = "", netKey = "", adding = false, noteTimer = 0;
 
 async function call(path, body) {
   const r = await fetch(path, body ? { method: "POST", headers: { "Content-Type": "application/json", "X-Rah": "1" }, body: JSON.stringify(body) } : {});
@@ -30,6 +30,7 @@ function paint(node, color) {
 // ---- words ----
 const speed = v => v >= 9.95 ? String(Math.round(v)) : v.toFixed(1);
 const secs = v => v >= 9.95 ? String(Math.round(v)) : v.toFixed(1);
+const ms = v => v < 1000 ? `${v} ms` : `${secs(v / 1000)} s`;
 function when(iso) {
   const d = new Date(iso), n = new Date(), day = x => new Date(x.getFullYear(), x.getMonth(), x.getDate()).getTime();
   const days = Math.round((day(n) - day(d)) / 864e5), time = d.toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" });
@@ -90,7 +91,10 @@ function home() {
   }
   clearTimeout(noteTimer);
   if (S.note?.kind === "good") noteTimer = setTimeout(() => act("dismiss"), 15000);
-  text("checked", S.checked ? `Checked ${when(S.checked)}` : "");
+  const part = S.configs.filter(c => c.chosen).length, long = S.find?.rows.length > few; // a long list is worth cutting down on the way
+  $("fewer").hidden = !long; $("checked").hidden = long;
+  const share = part < S.configs.length ? `${part} of ${S.configs.length}` : "";
+  text("checked", S.checked ? `Checked ${when(S.checked)}${share && `, ${share}`}` : share && `${share} configs chosen`);
   text("find", S.find ? "Stop looking" : S.checked ? "Find again" : "Find the best");
   $("find").hidden = S.phase !== "on" && S.phase !== "off";
 }
@@ -101,38 +105,100 @@ function fact(id, value, unit) {
   $(id).replaceChildren(...(value ? [`${value} `, el("small", "", unit)] : ["–"]));
 }
 $("main").onclick = e => e.currentTarget.dataset.do === "add" ? go("add") : act(e.currentTarget.dataset.do);
-$("find").onclick = () => act(S.find ? "stopfind" : "find");
+$("find").onclick = () => S.find ? act("stopfind") : toChoose();
+$("fewer").onclick = () => toChoose();
 $("noteoff").onclick = () => act("dismiss");
-$("noteact").onclick = e => { const d = e.currentTarget.dataset.do; d === "add" ? go("add") : d === "whole" ? act("whole", { on: true }) : act(d); };
+$("noteact").onclick = e => { const d = e.currentTarget.dataset.do; d === "add" ? go("add") : d === "whole" ? act("whole", { on: true }) : act(d, { key: S.note?.key ?? "" }); };
 $("toconfigs").onclick = () => go("configs");
 $("tophone").onclick = () => phone(S.now.config, S.now.name);
 
+// ---- groups: the same configs, sorted by where they came from, where they lead or what they are ----
+const ways = { sub: "By subscription", land: "By country", kind: "By type", none: "In one list" }, few = 12;
+let way = null, folds = new Map();
+try { way = localStorage.getItem("way"); } catch { }
+function fits() { // what suits the list as long as nobody has picked
+  if (new Set(S.configs.map(c => c.sub ?? "")).size > 1) return "sub";
+  return S.configs.length <= few ? "none" : S.configs.filter(c => c.land).length * 2 > S.configs.length ? "land" : "kind";
+}
+function groups() {
+  const w = ways[way] ? way : fits(), all = new Map(w === "sub" ? [["", "Added by hand"], ...S.subs.map(s => [s.key, s.name])].map(([k, name]) => [k, { name, list: [] }]) : []);
+  for (const c of S.configs) {
+    const k = c[w] ?? "";
+    if (!all.has(k)) all.set(k, { name: k || "No country named", list: [] });
+    all.get(k).list.push(c);
+  }
+  const out = [...all].map(([k, g]) => ({ key: `${w} ${k}`, ...g })).filter(g => g.list.length);
+  return w === "sub" ? out : out.sort((a, b) => a.key.endsWith(" ") - b.key.endsWith(" ") || a.name.localeCompare(b.name));
+}
+for (const s of document.querySelectorAll(".by select")) {
+  s.append(...Object.entries(ways).map(([k, words]) => { const o = el("option", "", words); o.value = k; return o; }));
+  s.onchange = () => { way = s.value; try { localStorage.setItem("way", way); } catch { } draw(); };
+}
+const showWay = () => { for (const s of document.querySelectorAll(".by select")) s.value = ways[way] ? way : fits(); };
+const isOpen = (key, open) => folds.get(key) ?? open;
+// Folds a group up or down. The head of a long one stays in sight.
+function fold(box, key, open) {
+  folds.set(key, !open); draw();
+  const set = [...box.children].find(e => e.dataset.key === key);
+  if (set && set.offsetTop - box.offsetTop < box.scrollTop) box.scrollTop = set.offsetTop - box.offsetTop;
+}
+function section(key, ...rows) { const s = el("section", "set", ...rows); s.dataset.key = key; return s; }
+const online = () => !!S.line && S.phase !== "noline" && S.phase !== "local";
+const keys = list => list.map(c => c.key);
+const answers = c => c.ping > 0 || !c.ping && c.down > 0; // the last that was heard of it
+function tally(list) { // for the head of a group that is folded up
+  const is = (...states) => c => states.includes(c.state);
+  const n = list.filter(c => answers(c) || is("passed", "racing", "done")(c)).length, busy = list.some(c => c.pinging || is("waiting", "trying")(c));
+  return el("span", "v", busy || n || list.some(c => c.ping) ? `${n} answered${busy ? "…" : ""}` : "");
+}
+
 // ---- configs ----
 function configs() {
-  const rows = [], silent = S.configs.filter(c => c.state === "silent"), live = S.configs.filter(c => c.state !== "silent");
+  const sets = groups(), box = $("list"), all = S.configs, canPing = !S.find && online();
+  const states = { waiting: "Waiting", trying: "Trying", passed: "Gets through", racing: "Racing", silent: "No answer", done: "Too slow" };
   const line = c => {
-    const b = button("cf" + (c.current ? " cur" : ""), "", () => { opened = opened === c.key ? "" : c.key; draw(); });
+    const b = button("cf" + (c.current ? " cur" : ""), "", () => { opened = opened === c.key ? "" : c.key; draw(); }), out = [b];
     b.setAttribute("aria-expanded", opened === c.key);
     b.append(el("span", "n", c.name));
-    if (c.down > 0) b.append(el("span", "", speed(c.down)), el("span", "", c.up > 0 ? speed(c.up) : "–"), el("span", "", `${secs(c.open)} s`));
-    else b.append(el("span", "m", { waiting: "Waiting", trying: "Trying", passed: "Gets through", racing: "Racing", silent: "No answer", done: "Too slow" }[c.state] ?? "Not tested here"));
-    rows.push(b);
-    if (opened === c.key && c.setup) rows.push(el("p", "how", c.setup));
-    if (opened === c.key) rows.push(el("div", "acts",
-      c.pinned ? button("sbtn", "Use the best one", () => act("best")) : button("sbtn", "Always use here", () => { act("use", { key: c.key }); go("home"); }),
-      button("sbtn", "Send to phone", () => phone(c.key, c.name)), button("sbtn", "Remove", () => { opened = ""; act("remove", { key: c.key }); })));
+    const ping = c.pinging ? "…" : c.ping > 0 ? ms(c.ping) : c.ping ? "–" : "", said = c.state === "silent" && c.ping > 0 ? "Answers again" : states[c.state];
+    if (c.down > 0) b.append(el("span", "", speed(c.down)), el("span", "", c.up > 0 ? speed(c.up) : "–"), el("span", "", `${secs(c.open)} s`), el("span", "ping", ping));
+    else if (said) b.append(el("span", "m", said), el("span", "ping", ping));
+    else { b.classList.add("bare"); b.append(el("span", ping && ping !== "–" ? "" : "m", ping === "–" ? "No answer" : ping || "Not tested here")); }
+    if (opened === c.key && c.setup) out.push(el("p", "how", c.setup));
+    if (opened === c.key) {
+      const qr = button("sbtn sq", "", () => phone(c.key, c.name)); qr.title = qr.ariaLabel = "Send to phone"; qr.append(icon("qr"));
+      out.push(el("div", "acts",
+        c.pinned ? button("sbtn", "Use the best one", () => act("best")) : button("sbtn", "Always use here", () => { act("use", { key: c.key }); go("home"); }),
+        ...(canPing ? [button("sbtn", "Ping", () => act("ping", { keys: [c.key] }))] : []), qr, button("sbtn", "Remove", () => { opened = ""; act("remove", { key: c.key }); })));
+    }
+    return out;
   };
-  live.forEach(line);
-  if (silent.length) {
-    const m = button("more", `${silent.length} gave no answer`, () => { silentOpen = !silentOpen; draw(); });
-    m.setAttribute("aria-expanded", silentOpen); m.append(icon("chev")); rows.push(m);
-    const dead = silent.filter(c => !c.other).length; // the rest works on another network
-    if (silentOpen) { silent.forEach(line); if (!S.find && dead) rows.push(el("div", "acts", button("sbtn", dead === silent.length ? `Remove these ${dead}` : `Remove the ${dead} that work nowhere`, () => { silentOpen = false; act("removesilent"); }))); }
-  }
-  keep($("list"), () => $("list").replaceChildren(...rows));
-  $("cols").hidden = !live.length;
+  const rows = (list, key) => {
+    const silent = list.filter(c => c.state === "silent" && !(c.ping > 0)), out = list.filter(c => !silent.includes(c)).flatMap(line);
+    if (!silent.length) return out;
+    const open = isOpen(key, false), m = button("more", `${silent.length} gave no answer`, () => { folds.set(key, !open); draw(); });
+    m.setAttribute("aria-expanded", open); m.append(icon("chev")); out.push(m);
+    const dead = silent.filter(c => !c.other); // the rest works on another network
+    if (open) { out.push(...silent.flatMap(line)); if (!S.find && dead.length) out.push(el("div", "acts", button("sbtn", dead.length === silent.length ? `Remove these ${dead.length}` : `Remove the ${dead.length} that work nowhere`, () => { folds.set(key, false); act("remove", { keys: keys(dead) }); }))); }
+    return out;
+  };
+  const group = g => {
+    const cur = g.list.some(c => c.current), open = isOpen(g.key, all.length <= few || cur);
+    const b = button("grp", "", () => fold(box, g.key, open));
+    b.setAttribute("aria-expanded", open);
+    b.append(el("span", "n", g.name), el("span", "q", g.list.length), ...(open ? [el("span", "v")] : [...(cur ? [el("span", "here")] : []), tally(g.list)]), icon("chev"));
+    if (!open) return section(g.key, b);
+    const acts = [canPing && button("sbtn", "Ping these", () => act("ping", { keys: keys(g.list) })), !S.find && online() && button("sbtn", "Find the best of these", () => act("find", { keys: keys(g.list) }))].filter(Boolean);
+    return section(g.key, b, ...(acts.length ? [el("div", "acts", ...acts)] : []), ...rows(g.list, `silent ${g.key}`));
+  };
+  keep(box, () => box.replaceChildren(...(sets.length > 1 ? sets.map(group) : rows(all, "silent"))));
+  const busy = all.some(c => c.pinging);
+  $("configs").classList.toggle("pinged", busy || all.some(c => c.ping));
+  $("ping").hidden = !canPing || !all.length; text("ping", busy ? "Stop ping" : "Ping"); $("ping").dataset.do = busy ? "endping" : "ping";
+  $("cols").hidden = !all.length; showWay();
+  $("cols").className = `cols ${!box.querySelector(".cf") ? "alone" : !box.querySelector(".cf:not(.bare)") ? "pings" : ""}`;
   const pinned = S.configs.find(c => c.pinned), r = el("div", "row", el("span", "", pinned ? `Always ${pinned.name}` : "Best on this network"));
-  r.append(el("span", "v", S.find ? (S.phase === "connecting" ? "" : button("sbtn", "Stop looking", () => act("stopfind"))) : pinned ? button("sbtn", "Use the best one", () => act("best")) : button("sbtn", "Find again", () => act("find"))));
+  r.append(el("span", "v", S.find ? (S.phase === "connecting" ? "" : button("sbtn", "Stop looking", () => act("stopfind"))) : pinned ? button("sbtn", "Use the best one", () => act("best")) : button("sbtn", S.checked ? "Find again" : "Find the best", toChoose)));
   keep($("pick"), () => $("pick").replaceChildren(r));
 }
 // Redrawing must not lose the scroll position or the keyboard's place.
@@ -143,6 +209,44 @@ function keep(box, draw) {
   if (i >= 0) all()[Math.min(i, all().length - 1)]?.focus({ preventScroll: true });
 }
 $("toadd").onclick = () => go("add");
+$("ping").onclick = e => act(e.currentTarget.dataset.do);
+
+// ---- choosing what a search looks at ----
+let ticks = new Set();
+function toChoose() {
+  if (S.configs.length < 2) return act("find");
+  ticks = new Set(keys(S.configs.filter(c => c.chosen)));
+  go("choose");
+}
+function choose() {
+  const sets = groups(), box = $("ticks"), on = S.configs.filter(c => ticks.has(c.key));
+  const tick = (list, cls) => {
+    const n = list.filter(c => ticks.has(c.key)).length, l = el("label", cls), i = el("input", "tick");
+    i.type = "checkbox"; i.checked = n === list.length; i.indeterminate = n > 0 && !i.checked;
+    i.onchange = () => { for (const c of list) i.checked ? ticks.add(c.key) : ticks.delete(c.key); draw(); };
+    l.append(i); return [l, n];
+  };
+  const line = c => {
+    const [l] = tick([c], "cf");
+    l.append(el("span", "n", c.name), el("span", "q", [c.down > 0 && `${speed(c.down)} Mbit/s`, c.ping > 0 && ms(c.ping)].filter(Boolean).join(", ") || (c.state === "silent" || c.ping ? "No answer" : "")));
+    return l;
+  };
+  const group = g => {
+    const key = `tick ${g.key}`, open = isOpen(key, S.configs.length <= few), [l, n] = tick(g.list, "grp"), f = button("ib", "", () => fold(box, key, open));
+    l.append(el("span", "n", g.name), el("span", "q", n && n < g.list.length ? `${n} of ${g.list.length}` : g.list.length), open ? "" : tally(g.list));
+    f.setAttribute("aria-expanded", open); f.ariaLabel = g.name; f.append(icon("chev"));
+    return section(key, el("div", "pair", l, f), ...(open ? [el("div", "in", ...g.list.map(line))] : []));
+  };
+  keep(box, () => box.replaceChildren(...(sets.length > 1 ? sets.map(group) : S.configs.map(line))));
+  const take = which => () => { ticks = new Set(keys(S.configs.filter(which))); draw(); };
+  keep($("quick"), () => $("quick").replaceChildren(button("sbtn", "All", take(() => true)), ...(S.configs.some(answers) ? [button("sbtn", "Answered", take(answers))] : []), button("sbtn", "None", take(() => false))));
+  const mins = Math.max(1, Math.round((S.takes[0] + S.takes[1] * on.length) / 60)), cur = S.configs.find(c => c.current);
+  text("takes", !online() ? "There is no internet at the moment." : !on.length ? "Tick at least one." : `Takes about ${mins === 1 ? "a minute" : `${mins} minutes`}.${cur && !on.includes(cur) ? ` ${cur.name} runs along, to compare.` : ""}`);
+  $("dofind").disabled = !on.length || !online();
+  text("dofind", on.length === 1 ? "Test this one" : on.length ? `Find the best of ${on.length}` : "Find the best");
+  showWay();
+}
+$("dofind").onclick = () => { act("find", { keys: keys(S.configs.filter(c => ticks.has(c.key))) }); goBack(); };
 
 // ---- adding ----
 let checkTimer = 0;
@@ -201,7 +305,10 @@ function settings() {
     s.style.setProperty("--c", n.color); b.append(s, el("span", "", n.place ? `${n.name}, ${n.place}` : n.name));
     const v = el("span", "v", n.here ? "Here now" : n.best ?? ""); v.append(icon("chev")); b.append(v); return b;
   })));
-  if (S.subs.length) out.push(block("Subscriptions", ...S.subs.map(u => { let h = u; try { h = new URL(u).host; } catch { } const r = el("div", "row", el("span", "", h)); r.append(el("span", "v", button("sbtn", "Remove", () => act("removesub", { key: u })))); return r; })));
+  if (S.subs.length) out.push(block("Subscriptions", ...S.subs.map(s => {
+    const n = S.configs.filter(c => c.sub === s.key).length;
+    return el("div", "row", el("span", "", s.name), el("span", "v", n === 1 ? "1 config" : n ? `${n} configs` : "Not loaded yet", button("sbtn", "Remove", () => act("removesub", { key: s.key }))));
+  })));
   out.push(el("span", "ver", `Rah ${S.version}`));
   keep($("sets"), () => $("sets").replaceChildren(...out));
 }
@@ -257,7 +364,7 @@ addEventListener("keydown", e => { if (e.key === "Escape" && page !== "home") go
 $("min").onclick = () => call("/api/window", { text: "min" });
 $("close").onclick = () => call("/api/window", { text: "close" });
 
-function draw() { if (S) ({ home, configs, settings, dns }[page] ?? (() => { }))(); }
+function draw() { if (S) ({ home, configs, choose, settings, dns }[page] ?? (() => { }))(); }
 let last = "", busy = false;
 async function refresh() {
   if (busy || document.hidden && S) return;

@@ -9,9 +9,12 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
+	"unicode"
 )
 
 // View is everything the window shows.
@@ -35,8 +38,14 @@ type View struct {
 	DNS      string     `json:"dns"`
 	OwnDNS   []string   `json:"ownDns"` // the computer's own name servers
 	Networks []NetView  `json:"networks"`
-	Subs     []string   `json:"subs"`
+	Subs     []SubView  `json:"subs"`
+	Takes    [2]float64 `json:"takes"`           // seconds a search takes: at least, and more for each config
 	Other    string     `json:"other,omitempty"` // another VPN that is on
+}
+
+type SubView struct {
+	Key  string `json:"key"` // its address
+	Name string `json:"name"`
 }
 
 type NetView struct {
@@ -70,13 +79,19 @@ type ConfView struct {
 	Pinned  bool    `json:"pinned"`
 	Setup   string  `json:"setup,omitempty"` // the settings found for it here, in technical words
 	Other   bool    `json:"other,omitempty"` // it works on another network
+	Sub     string  `json:"sub,omitempty"`   // the subscription it came with, empty when it was added by hand
+	Land    string  `json:"land,omitempty"`  // the country in its name
+	Kind    string  `json:"kind"`            // WebSocket, REALITY
+	Chosen  bool    `json:"chosen"`          // searches look at it
+	Ping    int     `json:"ping,omitempty"`  // milliseconds, -1 when there was no answer
+	Pinging bool    `json:"pinging,omitempty"`
 }
 
 // State takes a snapshot for the window.
 func (a *App) State() View {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	v := View{N: a.version, Version: Version, Phase: a.phase, Want: a.want, Covers: a.covers, Find: a.progress, Note: a.note, Configs: []ConfView{}, Networks: []NetView{}, Subs: []string{}, Other: a.other, OwnDNS: a.ownDNS}
+	v := View{N: a.version, Version: Version, Phase: a.phase, Want: a.want, Covers: a.covers, Find: a.progress, Note: a.note, Configs: []ConfView{}, Networks: []NetView{}, Subs: []SubView{}, Other: a.other, OwnDNS: a.ownDNS, Takes: searchTakes}
 	if a.haveLine {
 		v.Line = a.line.Kind
 	}
@@ -87,7 +102,14 @@ func (a *App) State() View {
 	}
 	a.store.read(func(d *data) {
 		v.Whole, v.Iran, v.Move, v.DNS = !d.Browsers, d.IranDirect, !d.Stay, d.DNS
-		v.Subs = append(v.Subs, d.Subs...)
+		names := map[string]int{}
+		for _, u := range d.Subs {
+			name := d.subName(u)
+			if names[name]++; names[name] > 1 { // two accounts at one provider
+				name += " " + strconv.Itoa(names[name])
+			}
+			v.Subs = append(v.Subs, SubView{u, name})
+		}
 		for _, x := range d.Networks {
 			nv := NetView{Key: x.Key, Name: x.Name, Color: x.Color, Place: x.Place, Known: len(x.Picks) > 0, Here: x.Key == a.id.Key}
 			if len(x.Picks) > 0 {
@@ -109,7 +131,11 @@ func (a *App) State() View {
 			v.Now.Name = c.Name
 		}
 	}
-	seen := map[string]bool{}
+	seen, chosen := map[string]bool{}, map[string]bool{}
+	take, _ := a.chosen()
+	for _, c := range take {
+		chosen[c.Key] = true
+	}
 	setups, elsewhere := map[string]string{}, a.store.elsewhere(a.id.Key)
 	for _, p := range slices.Backward(n.Picks) {
 		setups[p.Config] = p.Setup.Words()
@@ -121,7 +147,8 @@ func (a *App) State() View {
 		seen[c.Key] = true
 		v.Configs = append(v.Configs, ConfView{Key: c.Key, Name: c.Name, State: state, Down: m.Down, Up: m.Up, Open: m.Open,
 			Drops:   m.Fails > 0 || m.Stall > 0,
-			Current: a.now != nil && a.phase == On && a.now.Config == c.Key, Pinned: n.Pinned == c.Key, Setup: setups[c.Key], Other: elsewhere[c.Key]})
+			Current: a.now != nil && a.phase == On && a.now.Config == c.Key, Pinned: n.Pinned == c.Key, Setup: setups[c.Key], Other: elsewhere[c.Key],
+			Sub: c.Link.Sub, Land: c.Land, Kind: c.Link.Kind(), Chosen: chosen[c.Key], Ping: a.pings[c.Key].ms, Pinging: a.pings[c.Key].wait})
 	}
 	if a.progress != nil {
 		rows := slices.Clone(a.progress.Rows)
@@ -140,12 +167,24 @@ func (a *App) State() View {
 			row(c, "ok", p.M)
 		}
 	}
-	for _, c := range a.configs {
+	rest := a.configs
+	if a.pinging == nil { // while answers come in, the rows stay where they are
+		rest = slices.Clone(rest)
+		rank := func(c *Config) int { // the quickest first, then those that were not asked, then those without an answer
+			ms := a.pings[c.Key].ms
+			if ms > 0 {
+				return ms - 1e6
+			}
+			return -ms
+		}
+		slices.SortStableFunc(rest, func(x, y *Config) int { return rank(x) - rank(y) })
+	}
+	for _, c := range rest {
 		if !slices.Contains(n.Dead, c.Key) {
 			row(c, "new", Measure{})
 		}
 	}
-	for _, c := range a.configs {
+	for _, c := range rest {
 		row(c, "silent", Measure{})
 	}
 	return v
@@ -153,13 +192,14 @@ func (a *App) State() View {
 
 // Ask is one command from the window.
 type Ask struct {
-	Do    string `json:"do"`
-	Text  string `json:"text"`
-	Key   string `json:"key"`
-	On    bool   `json:"on"`
-	Name  string `json:"name"`
-	Place string `json:"place"`
-	Color string `json:"color"`
+	Do    string   `json:"do"`
+	Text  string   `json:"text"`
+	Key   string   `json:"key"`
+	Keys  []string `json:"keys"` // several configs
+	On    bool     `json:"on"`
+	Name  string   `json:"name"`
+	Place string   `json:"place"`
+	Color string   `json:"color"`
 }
 
 // Answer is what a command gives back.
@@ -180,17 +220,20 @@ type Answer struct {
 // Do carries out a command. Slow ones go on in the background; their progress shows in the state.
 func (a *App) Do(ctx context.Context, q Ask) (r Answer) {
 	fail := func(err error) Answer { return Answer{Error: capital(err.Error()) + "."} }
+	about := ""
 	a.mu.Lock()
-	here, about := a.id.Key, ""
 	if c := a.config(q.Key); c != nil {
 		about = " " + c.label()
 	}
 	a.mu.Unlock()
-	switch q.Do {
-	case "whole", "iran", "move":
+	switch {
+	case q.Do == "whole" || q.Do == "iran" || q.Do == "move":
 		about = map[bool]string{true: " on", false: " off"}[q.On]
-		fallthrough
-	case "find", "stopfind", "add", "remove", "removesilent", "use", "best", "dns", "forget":
+	case len(q.Keys) > 0:
+		about = fmt.Sprintf(" with %d configs", len(q.Keys))
+	}
+	switch q.Do {
+	case "whole", "iran", "move", "find", "stopfind", "all", "ping", "endping", "add", "remove", "use", "best", "dns", "forget":
 		note("asked for %s%s", q.Do, about)
 	}
 	switch q.Do {
@@ -201,9 +244,29 @@ func (a *App) Do(ctx context.Context, q Ask) (r Answer) {
 	case "disconnect":
 		a.Disconnect()
 	case "find":
+		if len(q.Keys) > 0 {
+			a.Choose(q.Keys)
+			a.StopFind() // one that looks at others
+		}
 		a.Find()
+	case "all": // the configs that were left out as well, after none of the chosen ones got through
+		a.store.change(func(d *data) { d.Chosen = nil })
+		a.mu.Lock()
+		waits := a.want && a.phase != On
+		a.mu.Unlock()
+		if a.StopFind(); waits {
+			a.Retry()
+		} else {
+			a.Find()
+		}
 	case "stopfind":
 		a.StopFind()
+	case "ping":
+		if err := a.Ping(q.Keys); err != nil {
+			return fail(err)
+		}
+	case "endping":
+		a.EndPing()
 	case "dismiss":
 		a.set(func() { a.note = nil })
 	case "check":
@@ -211,11 +274,7 @@ func (a *App) Do(ctx context.Context, q Ask) (r Answer) {
 	case "add":
 		return a.add(ctx, q.Text)
 	case "remove":
-		a.remove(func(c *Config) bool { return c.Key == q.Key })
-	case "removesilent": // silent here, and not known to work anywhere else
-		n, _ := a.store.network(here)
-		keep := a.store.elsewhere(here)
-		a.remove(func(c *Config) bool { return slices.Contains(n.Dead, c.Key) && !keep[c.Key] })
+		a.remove(func(c *Config) bool { return c.Key == q.Key || slices.Contains(q.Keys, c.Key) })
 	case "use", "best":
 		a.mu.Lock()
 		id := a.id
@@ -271,6 +330,8 @@ func (a *App) Do(ctx context.Context, q Ask) (r Answer) {
 			}
 			d.Subs = slices.DeleteFunc(d.Subs, func(s string) bool { return s == q.Key })
 			delete(d.SubLinks, q.Key)
+			delete(d.SubNames, q.Key)
+			delete(d.Chosen, q.Key)
 		})
 		a.reload(ctx)
 	case "phone":
@@ -356,9 +417,15 @@ func (a *App) add(ctx context.Context, text string) (r Answer) {
 				d.Links = append(d.Links, l.Raw)
 			}
 			d.Hidden = slices.DeleteFunc(d.Hidden, func(h string) bool { return h == l.Raw })
+			if keys, some := d.Chosen[""]; some && !slices.Contains(keys, l.Key()) { // what is added now is meant to be tried
+				d.Chosen[""] = append(keys, l.Key())
+			}
 		}
-		for _, u := range subs {
-			if !slices.Contains(d.Subs, u) {
+		for i, u := range subs {
+			addr, _, _ := strings.Cut(u, "#")
+			if k := slices.IndexFunc(d.Subs, func(s string) bool { s, _, _ = strings.Cut(s, "#"); return s == addr }); k >= 0 {
+				subs[i] = d.Subs[k] // here already, perhaps under another name
+			} else {
 				d.Subs = append(d.Subs, u)
 			}
 		}
@@ -367,13 +434,13 @@ func (a *App) add(ctx context.Context, text string) (r Answer) {
 		return Answer{Error: "The configs could not be saved: " + err.Error() + "."}
 	}
 	for _, u := range subs {
-		got, err := a.fetchSub(ctx, u)
+		got, name, err := a.fetchSub(ctx, u)
 		if err != nil {
 			r.Error = "The subscription did not load: " + err.Error() + ". It is tried again later."
 			continue
 		}
 		r.Count += len(got)
-		a.store.change(func(d *data) { d.SubLinks[u] = got })
+		a.store.change(func(d *data) { d.SubLinks[u], d.SubNames[u] = got, name })
 	}
 	a.reload(ctx)
 	return
@@ -448,14 +515,54 @@ func (s *Store) elsewhere(here string) map[string]bool {
 	return out
 }
 
-// fetchSub loads a subscription: through the running connection when there is one, else past the filter on the line.
-func (a *App) fetchSub(ctx context.Context, u string) ([]string, error) {
+// subName is what the window calls a subscription: the name the person put behind its address with "#", as other apps do it,
+// or its provider's name for it, or the site it is from.
+func (d *data) subName(u string) string {
+	addr, name, _ := strings.Cut(u, "#")
+	if n, err := url.PathUnescape(name); err == nil {
+		name = n
+	}
+	host := addr
+	if p, err := url.Parse(addr); err == nil {
+		host = p.Hostname()
+	}
+	return first(tidyTitle(name), d.SubNames[u], host)
+}
+
+var titleLine = regexp.MustCompile(`(?mi)^[ \t]*(?:#|//)[ \t]*profile-title:[ \t]*(.+)$`)
+
+// title is a provider's name for its subscription. Panels send it as a header, plain or in Base64. A list that is only a file
+// somewhere has it in a comment.
+func title(header, body string) string {
+	if m := titleLine.FindStringSubmatch(body); header == "" && m != nil {
+		header = m[1]
+	}
+	if text, ok := strings.CutPrefix(strings.TrimSpace(header), "base64:"); ok {
+		data, _ := decodeBase64(text)
+		header = string(data)
+	}
+	return tidyTitle(header)
+}
+
+// tidyTitle makes a line of a name from outside, short enough to be one.
+func tidyTitle(s string) string {
+	s = strings.Join(strings.FieldsFunc(strings.ToValidUTF8(s, ""), func(r rune) bool { return unicode.IsSpace(r) || unicode.IsControl(r) }), " ")
+	if r := []rune(s); len(r) > 60 {
+		s = strings.TrimSpace(string(r[:60])) + "…"
+	}
+	return s
+}
+
+// fetchSub loads a subscription and its name: through the running connection when there is one, else past the filter on the
+// line.
+func (a *App) fetchSub(ctx context.Context, u string) (out []string, name string, err error) {
+	u, _, _ = strings.Cut(u, "#") // behind it is only a name, with whatever the person typed
 	p, err := url.Parse(u)
 	if err != nil || p.Host == "" {
-		return nil, errors.New("the address is not valid")
+		return nil, "", errors.New("the address is not valid")
 	}
 	if p.Scheme != "https" {
-		return nil, errors.New("only https:// addresses are safe for this")
+		return nil, "", errors.New("only https:// addresses are safe for this")
 	}
 	a.mu.Lock()
 	on, plain, port := a.phase == On, a.plain, a.port
@@ -467,7 +574,7 @@ func (a *App) fetchSub(ctx context.Context, u string) ([]string, error) {
 	case plain != nil:
 		c = httpClient(plain.Dial, true, 20*time.Second)
 	default:
-		return nil, errors.New("there is no internet yet")
+		return nil, "", errors.New("there is no internet yet")
 	}
 	c.CheckRedirect = func(r *http.Request, via []*http.Request) error {
 		if r.URL.Scheme != "https" || len(via) > 5 {
@@ -477,30 +584,30 @@ func (a *App) fetchSub(ctx context.Context, u string) ([]string, error) {
 	}
 	req, err := http.NewRequestWithContext(ctx, "GET", u, nil)
 	if err != nil {
-		return nil, err
+		return nil, "", err
 	}
 	req.Header.Set("User-Agent", clientName)
 	res, err := c.Do(req)
 	if err != nil {
-		return nil, errors.New("the server gave no answer")
+		return nil, "", errors.New("the server gave no answer")
 	}
 	defer res.Body.Close()
 	if res.StatusCode != 200 {
-		return nil, fmt.Errorf("the server answered %d", res.StatusCode)
+		return nil, "", fmt.Errorf("the server answered %d", res.StatusCode)
 	}
 	body, err := io.ReadAll(io.LimitReader(res.Body, 4<<20))
 	if err != nil {
-		return nil, errors.New("the answer broke off")
+		return nil, "", errors.New("the answer broke off")
 	}
-	links, _ := ParseLinks(string(body))
+	text := plainText(string(body))
+	links, _ := ParseLinks(text)
 	if len(links) == 0 {
-		return nil, errors.New("there are no configs in it")
+		return nil, "", errors.New("there are no configs in it")
 	}
-	var out []string
 	for _, l := range links {
 		out = append(out, l.Raw)
 	}
-	return out, nil
+	return out, title(res.Header.Get("Profile-Title"), text), nil
 }
 
 // refreshSubs reloads the subscriptions once a day, and those that never loaded every quarter of an hour.
@@ -526,11 +633,11 @@ func (a *App) refreshSubs() {
 	go func() {
 		some := false
 		for _, u := range due {
-			got, err := a.fetchSub(a.root, u)
+			got, name, err := a.fetchSub(a.root, u)
 			if some = some || err == nil; err == nil {
 				a.store.change(func(d *data) {
 					if slices.Contains(d.Subs, u) {
-						d.SubLinks[u] = got
+						d.SubLinks[u], d.SubNames[u] = got, name
 					}
 				})
 			}

@@ -13,6 +13,8 @@ type finding struct {
 	key    string // the network and line it runs on
 	lineNo int
 	again  bool          // only the best known routes, once more
+	part   bool          // the person chose which configs it looks at
+	along  string        // the config in use, when it is not among those and runs along to be compared with them
 	got    chan struct{} // closed when a first route is known
 	first  Pick
 	once   sync.Once
@@ -36,6 +38,7 @@ type offer struct {
 	key    string
 	lineNo int
 	picks  []Pick
+	along  string // as in finding, when the person asked for the search and wants to know what came of it
 }
 
 // Phone lines are usually paid by volume.
@@ -45,10 +48,63 @@ var byVolume = map[string]bool{"as44244": true, "as197207": true, "as57218": tru
 func (a *App) Find() {
 	a.set(func() { a.note = nil })
 	go func() {
-		for f := a.search(false); f != nil && f.over(); f = a.search(false) {
+		for f := a.search(false, true); f != nil && f.over(); f = a.search(false, true) {
 			<-f.done // one that was just stopped is still tidying up
 		}
 	}()
+}
+
+// Choose says which configs searches look at from now on, also those the app starts by itself. Where only a part of a
+// subscription is chosen, or of the links added by hand, the store holds the keys of that part, under the subscription's
+// address or "". What is not in there counts as a whole, with whatever its provider changes about it later.
+func (a *App) Choose(keys []string) {
+	on, part := map[string]bool{}, map[string][]string{}
+	for _, k := range keys {
+		on[k] = true
+	}
+	a.mu.Lock()
+	configs := a.configs
+	a.mu.Unlock()
+	for _, c := range configs {
+		if !on[c.Key] {
+			part[c.Link.Sub] = []string{}
+		}
+	}
+	for _, c := range configs {
+		if list, some := part[c.Link.Sub]; some && on[c.Key] {
+			part[c.Link.Sub] = append(list, c.Key)
+		}
+	}
+	a.store.change(func(d *data) { d.Chosen = part })
+}
+
+// chosen lists the configs searches look at, and says whether others are left out. Call with mu held.
+func (a *App) chosen() (list []*Config, part bool) {
+	a.store.read(func(d *data) {
+		on := map[string]bool{}
+		for _, keys := range d.Chosen {
+			for _, k := range keys {
+				on[k] = true
+			}
+		}
+		for _, c := range a.configs {
+			if _, some := d.Chosen[c.Link.Sub]; !some || on[c.Key] {
+				list = append(list, c)
+			}
+		}
+	})
+	if len(list) == 0 { // nothing of it is left, after a subscription has changed for example
+		return a.configs, false
+	}
+	return list, len(list) < len(a.configs)
+}
+
+// noneOf is what to say when nothing gets through. again repeats what was tried. After only a part the rest is worth more.
+func noneOf(part bool, where, again string) *Note {
+	if part {
+		return &Note{Kind: "warn", Text: "None of the configs you chose " + where + ".", Label: "Try all", Do: "all"}
+	}
+	return &Note{Kind: "warn", Text: "None of your configs " + where + ".", Label: "Try again", Do: again}
 }
 
 // StopFind ends a search. What it had measured is dropped, the earlier results stay.
@@ -62,8 +118,8 @@ func (a *App) StopFind() {
 }
 
 // search starts a search on the current line, or returns the one under way. again only races the best known routes once
-// more. It returns nil when there is nothing to search on.
-func (a *App) search(again bool) *finding {
+// more, asked says that the person wants it. It returns nil when there is nothing to search on.
+func (a *App) search(again, asked bool) *finding {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	if a.find != nil {
@@ -72,11 +128,29 @@ func (a *App) search(again bool) *finding {
 	if a.root == nil || a.root.Err() != nil || !a.known || !a.haveLine || a.reach != ReachWorld || a.plain == nil || len(a.configs) == 0 {
 		return nil
 	}
+	a.endPings() // the two would get in each other's way
 	ctx, cancel := context.WithCancel(a.root)
 	f := &finding{cancel: cancel, key: a.id.Key, lineNo: a.lineNo, again: again, got: make(chan struct{}), done: make(chan struct{})}
 	a.find = f
-	configs := a.configs
 	n, _ := a.store.network(f.key)
+	var configs []*Config
+	configs, f.part = a.chosen()
+	add := func(key string) bool {
+		c := a.config(key)
+		if c == nil || slices.Contains(configs, c) {
+			return false
+		}
+		configs = append(slices.Clip(configs), c) // a copy: the list may be the app's own
+		return true
+	}
+	if a.phase == On && a.now != nil && add(a.now.Config) && asked {
+		f.along = a.now.Config
+	}
+	if again {
+		for _, p := range n.Picks[:min(4, len(n.Picks))] {
+			add(p.Config)
+		}
+	}
 	s := newSearch(a.line, a.plain.Dial, configs, n, a.line.Kind == "mobile" || byVolume[f.key])
 	s.report = func(p Progress) {
 		if !f.over() {
@@ -93,7 +167,7 @@ func (a *App) search(again bool) *finding {
 			}
 		}
 	}
-	note("search: starts, %d configs, only the best known again %v", len(configs), again)
+	note("search: starts, %d of %d configs, only the best known again %v", len(configs), len(a.configs), again)
 	go a.runSearch(ctx, f, s, n)
 	return f
 }
@@ -129,7 +203,7 @@ func (a *App) runSearch(ctx context.Context, f *finding, s *search, n Network) {
 		note("search: nothing got through in %.0f s: %v", time.Since(t0).Seconds(), err)
 		a.set(func() {
 			if a.phase != Connecting { // else keep explains it
-				a.note = &Note{Kind: "warn", Text: "None of your configs got through in this search.", Label: "Try again", Do: "find"}
+				a.note = noneOf(f.part, "got through in this search", "find")
 			}
 		})
 		return
@@ -138,6 +212,12 @@ func (a *App) runSearch(ctx context.Context, f *finding, s *search, n Network) {
 	for i, p := range picks[:min(3, len(picks))] {
 		note("search: no. %d is %s, page %.2f s, down %.0f, up %.0f Mbit/s, %d of %d pages missing", i+1, a.words(p), p.M.Open, p.M.Down, p.M.Up, p.M.Fails, p.M.Tries)
 	}
+	left := map[string]bool{} // what it did not look at: that stays as it was
+	a.mu.Lock()
+	for _, c := range a.configs {
+		left[c.Key] = !slices.ContainsFunc(s.entries, func(e *entry) bool { return e.Key == c.Key })
+	}
+	a.mu.Unlock()
 	a.store.change(func(d *data) {
 		n := d.Networks[f.key]
 		if n == nil {
@@ -148,16 +228,47 @@ func (a *App) runSearch(ctx context.Context, f *finding, s *search, n Network) {
 			n.Picks = append(slices.Clone(picks), rest...)
 			return
 		}
-		n.Picks, n.Dead, n.Checked = picks, dead, time.Now()
+		n.Picks = together(picks, slices.DeleteFunc(n.Picks, func(p Pick) bool { return !left[p.Config] }))
+		n.Dead = append(dead, slices.DeleteFunc(n.Dead, func(k string) bool { return !left[k] })...)
+		n.Checked = time.Now()
 	})
-	a.set(func() { a.offer = &offer{f.key, f.lineNo, picks} })
+	a.set(func() { a.offer = &offer{f.key, f.lineNo, picks, f.along} })
 	offered = true
+}
+
+// together puts what a search found and what is known about the configs it did not look at into one order: best first, spare
+// addresses last. What was measured days ago comes after what was measured now, however good it was then.
+func together(found, others []Pick) []Pick {
+	var fresh, old, all, spare []Pick
+	for _, p := range others {
+		if time.Since(p.When) > freshFor {
+			old = append(old, p)
+		} else {
+			fresh = append(fresh, p)
+		}
+	}
+	for _, p := range found { // both are in order already
+		for len(fresh) > 0 && fresh[0].M.Score() < p.M.Score() {
+			all, fresh = append(all, fresh[0]), fresh[1:]
+		}
+		all = append(all, p)
+	}
+	seen := map[string]bool{}
+	all = slices.DeleteFunc(slices.Concat(all, fresh, old), func(p Pick) bool {
+		if seen[p.Config] {
+			spare = append(spare, p)
+			return true
+		}
+		seen[p.Config] = true
+		return false
+	})
+	return append(all, spare...)
 }
 
 // firstFromSearch returns the first route a full search lets a page through on. The search goes on.
 func (a *App) firstFromSearch(ctx context.Context) (Pick, bool) {
 	for ctx.Err() == nil {
-		f := a.search(false)
+		f := a.search(false, false)
 		if f == nil {
 			return Pick{}, false
 		}

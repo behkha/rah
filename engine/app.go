@@ -19,10 +19,11 @@ const (
 
 // Note is one message with at most one thing to do about it.
 type Note struct {
-	Kind  string `json:"kind"` // good, warn
+	Kind  string `json:"kind"` // good, warn, or neither
 	Text  string `json:"text"`
 	Label string `json:"label,omitempty"`
 	Do    string `json:"do,omitempty"`
+	Key   string `json:"key,omitempty"` // the config it is about
 }
 
 // App connects, finds the best route, watches it and follows the computer from network to network.
@@ -61,6 +62,8 @@ type App struct {
 	other    string // the name of another VPN that is on
 
 	configs  []*Config
+	pings    map[string]pong // what pings on this line found, by config
+	pinging  *pinging        // nil when none is under way
 	phase    string
 	now      *Pick
 	covers   string // what the running connection covers: whole, browsers
@@ -80,7 +83,7 @@ func NewApp(dir string) (*App, error) {
 		return nil, err
 	}
 	journal.path = filepath.Join(dir, "rah.log")
-	a := &App{store: s, phase: Off, wake: make(chan struct{}, 1), peek: make(chan struct{}, 1), gone: make(chan struct{})}
+	a := &App{store: s, phase: Off, pings: map[string]pong{}, wake: make(chan struct{}, 1), peek: make(chan struct{}, 1), gone: make(chan struct{})}
 	a.configs = gather(context.Background(), s.configs(), nil, s.resolved())
 	return a, nil
 }
@@ -242,6 +245,8 @@ func (a *App) leaveLine(f func()) {
 			a.find.end()
 		}
 		a.progress, a.offer = nil, nil
+		a.endPings()
+		a.pings = map[string]pong{}
 		f()
 		a.phase = a.rest()
 	})
