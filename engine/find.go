@@ -13,6 +13,7 @@ type finding struct {
 	key    string // the network and line it runs on
 	lineNo int
 	again  bool          // only the best known routes, once more
+	asked  bool          // the person wants it
 	part   bool          // the person chose which configs it looks at
 	along  string        // the config in use, when it is not among those and runs along to be compared with them
 	got    chan struct{} // closed when a first route is known
@@ -38,7 +39,9 @@ type offer struct {
 	key    string
 	lineNo int
 	picks  []Pick
-	along  string // as in finding, when the person asked for the search and wants to know what came of it
+	left   map[string]bool // the configs it did not look at
+	asked  bool            // as in finding: the person wants to know what came of it
+	along  string
 }
 
 // Phone lines are usually paid by volume.
@@ -136,7 +139,7 @@ func (a *App) search(again, asked bool) *finding {
 	}
 	a.endPings() // the two would get in each other's way
 	ctx, cancel := context.WithCancel(a.root)
-	f := &finding{cancel: cancel, key: a.id.Key, lineNo: a.lineNo, again: again, got: make(chan struct{}), done: make(chan struct{})}
+	f := &finding{cancel: cancel, key: a.id.Key, lineNo: a.lineNo, again: again, asked: asked, got: make(chan struct{}), done: make(chan struct{})}
 	a.find = f
 	n, _ := a.store.network(f.key)
 	var configs []*Config
@@ -238,7 +241,7 @@ func (a *App) runSearch(ctx context.Context, f *finding, s *search, n Network) {
 		n.Dead = append(dead, slices.DeleteFunc(n.Dead, func(k string) bool { return !left[k] })...)
 		n.Checked = time.Now()
 	})
-	a.set(func() { a.offer = &offer{f.key, f.lineNo, picks, f.along} })
+	a.set(func() { a.offer = &offer{f.key, f.lineNo, picks, left, f.asked, f.along} })
 	offered = true
 }
 

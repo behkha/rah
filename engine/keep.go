@@ -396,14 +396,18 @@ func (a *App) improve(ctx context.Context, c *conn, o *offer) {
 	if now == nil || len(picks) == 0 || !a.mayMove(c.key) || a.has(picks[0].Config) == nil {
 		return
 	}
-	best, score := picks[0], math.Inf(1)
-	for _, p := range picks {
-		if p.same(*now) {
+	best, score, known := picks[0], math.Inf(1), picks
+	if o.left[now.Config] { // connected while the search ran, with a config it did not look at: that has not failed
+		n, _ := a.store.network(c.key)
+		known = n.Picks
+	}
+	for _, p := range known {
+		if p.same(*now) && time.Since(p.When) < freshFor {
 			score = p.M.Score()
 		}
 	}
 	if best.same(*now) || best.M.Score() > 0.85*score {
-		if o.along == now.Config {
+		if o.along == now.Config || o.asked && o.left[now.Config] {
 			a.set(func() { a.note = stays(*now, picks) })
 		}
 		return
