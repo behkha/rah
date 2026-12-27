@@ -1,3 +1,5 @@
+<img src="icons/app.png" width="96" align="right" alt="Rah’s logo: an R whose leg is a lit road">
+
 # Rah
 
 Rah connects a Mac or a Windows 11 computer through your own proxy configs. It sees which operator you are on, tries every
@@ -99,6 +101,7 @@ to the Trash. Your links stay in `~/Library/Application Support/Rah` until you d
   address and a setup, and builds the core's config itself. Raise `helperVersion` when it changes.
 - `ui/` the window: plain HTML, CSS and JavaScript, no build step.
 - `main.go` window, tray icon, start at login (Wails v3).
+- `cmd/icons` draws the logo in every size: `go run ./cmd/icons`.
 
 Build for this Mac: `build/mac.sh`, result in `dist/Rah.app`. For every Mac, with the disk image: `build/mac.sh release`.
 The Windows installer is built and tried out by `.github/workflows/windows.yml` on every push; `build/test/drive.mjs` is

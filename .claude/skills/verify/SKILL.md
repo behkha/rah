@@ -62,6 +62,10 @@ go build -o /tmp/rah-dev . && mkdir -p /tmp/rah-data && RAH_DATA=/tmp/rah-data /
 - Look at the list and at "Find the best" with one source of configs and with several, with a dozen and with more than fifty:
   what is sorted into groups, and which of them are open, depends on it.
 
+### The logo
+`go run ./cmd/icons` writes every icon file, on any system. Then `go run github.com/tc-hib/go-winres@latest make --arch amd64`,
+or the Windows program keeps the old one. Look at 16 pixels, on light and on dark.
+
 ### The code for a phone
 After a change to `ForOtherApps`, `fragment` or `xmux`: V2Box on the Mac reads a link the way it does on the iPhone.
 ```bash
