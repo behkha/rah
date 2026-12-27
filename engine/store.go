@@ -49,8 +49,10 @@ type data struct {
 	Resolved   map[string]string   `json:"resolved,omitempty"` // server name -> last address that worked
 	Browsers   bool                `json:"browsersOnly,omitempty"`
 	IranDirect bool                `json:"iranDirect"`
-	DNS        string              `json:"dns,omitempty"`  // "" automatic, "system", or addresses
-	Stay       bool                `json:"stay,omitempty"` // do not change the config by itself
+	Rules      []Rule              `json:"rules,omitempty"`      // apps, sites and addresses with a way of their own
+	RestDirect bool                `json:"restDirect,omitempty"` // everything else skips the tunnel
+	DNS        string              `json:"dns,omitempty"`        // "" automatic, "system", or addresses
+	Stay       bool                `json:"stay,omitempty"`       // do not change the config by itself
 	WasOn      bool                `json:"wasOn,omitempty"`
 	Port       int                 `json:"port,omitempty"` // the local port used last
 }

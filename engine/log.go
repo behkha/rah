@@ -243,6 +243,8 @@ type coreNotes struct {
 	asked, failed int // lookups
 	slowest       time.Duration
 	shared        int // UDP flows of lookups and of other traffic that came in from one address, where lookups can get lost
+	owned, orphan int // flows whose app was looked for because of the rules, and those without one to be found
+	longest       time.Duration
 }
 
 var heard coreNotes
@@ -281,6 +283,16 @@ func (n *coreNotes) Handle(m xlog.Message) {
 	}
 }
 
+// owner counts a look for the app a flow is from.
+func (n *coreNotes) owner(took time.Duration, found bool) {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	if n.owned++; !found {
+		n.orphan++
+	}
+	n.longest = max(n.longest, took)
+}
+
 // failure counts one kind of failure. Call with mu held.
 func (n *coreNotes) failure(text string) {
 	text = tidy(text)
@@ -317,10 +329,14 @@ func (n *coreNotes) turn(all bool) {
 	if n.asked > 0 {
 		note("lookups since %s: %d, %d without an answer, slowest %.1f s", n.since.Format("15:04:05"), n.asked, n.failed, n.slowest.Seconds())
 	}
+	if n.owned > 0 {
+		note("apps looked for since %s: %d, %d not found, longest %.0f ms", n.since.Format("15:04:05"), n.owned, n.orphan, n.longest.Seconds()*1000)
+	}
 	if n.shared > 0 {
 		note("LOOKUPS CAN GET LOST: they and other traffic came from one address, %d times", n.shared)
 	}
 	n.since, n.seen, n.asked, n.failed, n.slowest, n.shared = time.Now(), nil, 0, 0, 0, 0
+	n.owned, n.orphan, n.longest = 0, 0, 0
 }
 
 // ---- how the connection does, in the app ----
@@ -360,16 +376,18 @@ var portals = []string{"www.gstatic.com", "cp.cloudflare.com", "connectivitychec
 
 // programs opens a page once a minute the way any program does: the name from the computer, the connection over the virtual
 // card. The check of the route goes through the local port and leaves the name to the far end, so it stays content while
-// the computer's own lookups are dead. This one changes nothing, it only writes down what programs meet.
-func (w *watch) programs(ctx context.Context) {
+// the computer's own lookups are dead. This one changes nothing, it only writes down what programs meet. What the person's rules
+// send past the tunnel says nothing about it.
+func (w *watch) programs(ctx context.Context, s Spec) {
 	w.turns++
+	hosts := slices.DeleteFunc(slices.Clone(portals), func(h string) bool { return !s.tunnels(h) })
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	if w.busy || w.turns%4 != 1 {
+	if w.busy || w.turns%4 != 1 || len(hosts) == 0 {
 		return
 	}
 	w.busy = true
-	host := portals[w.turns/4%len(portals)] // another one each time: the computer remembers a name for some minutes
+	host := hosts[w.turns/4%len(hosts)] // another one each time: the computer remembers a name for some minutes
 	go func() {
 		var asked, named atomic.Int64
 		ctx := httptrace.WithClientTrace(ctx, &httptrace.ClientTrace{DNSStart: func(httptrace.DNSStartInfo) { asked.Store(time.Now().UnixNano()) },

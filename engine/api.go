@@ -34,6 +34,8 @@ type View struct {
 	Pinned   bool       `json:"pinned"`
 	Whole    bool       `json:"whole"`
 	Iran     bool       `json:"iran"`
+	Rules    []Rule     `json:"rules"` // apps, sites and addresses with a way of their own
+	Rest     bool       `json:"rest"`  // everything else skips the tunnel
 	Move     bool       `json:"move"`
 	DNS      string     `json:"dns"`
 	OwnDNS   []string   `json:"ownDns"` // the computer's own name servers
@@ -102,7 +104,7 @@ type ConfView struct {
 func (a *App) State() View {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	v := View{N: a.version, Version: Version, Phase: a.phase, Want: a.want, Covers: a.covers, Find: a.progress, Note: a.note, Configs: []ConfView{}, Networks: []NetView{}, Subs: []SubView{}, Other: a.other, OwnDNS: a.ownDNS, Takes: searchTakes}
+	v := View{N: a.version, Version: Version, Phase: a.phase, Want: a.want, Covers: a.covers, Find: a.progress, Note: a.note, Configs: []ConfView{}, Networks: []NetView{}, Subs: []SubView{}, Rules: []Rule{}, Other: a.other, OwnDNS: a.ownDNS, Takes: searchTakes}
 	if a.haveLine {
 		v.Line = a.line.Kind
 	}
@@ -112,7 +114,11 @@ func (a *App) State() View {
 			Kind: a.line.Kind, Known: known && len(n.Picks) > 0}
 	}
 	a.store.read(func(d *data) {
-		v.Whole, v.Iran, v.Move, v.DNS, v.Look = !d.Browsers, d.IranDirect, !d.Stay, d.DNS, !d.NoLook
+		v.Whole, v.Iran, v.Rest, v.Move, v.DNS, v.Look = !d.Browsers, d.IranDirect, d.RestDirect, !d.Stay, d.DNS, !d.NoLook
+		for _, r := range d.Rules {
+			r.Title = r.label()
+			v.Rules = append(v.Rules, r)
+		}
 		if r := d.Release; r != nil && newer(r.Version, Version) {
 			state := "out"
 			if a.update.ready {
@@ -220,6 +226,8 @@ type Ask struct {
 	Name  string   `json:"name"`
 	Place string   `json:"place"`
 	Color string   `json:"color"`
+	Rules []Rule   `json:"rules"`
+	Way   string   `json:"way"`
 }
 
 // Answer is what a command gives back.
@@ -235,6 +243,7 @@ type Answer struct {
 	// Fragment is what to set in another app when the route needs a split hello and the link cannot say so.
 	Fragment string `json:"fragment,omitempty"`
 	Mux      int    `json:"mux,omitempty"`
+	Apps     []Rule `json:"apps,omitempty"` // the apps on this computer, as rules without a way
 }
 
 // Do carries out a command. Slow ones go on in the background; their progress shows in the state.
@@ -247,13 +256,13 @@ func (a *App) Do(ctx context.Context, q Ask) (r Answer) {
 	}
 	a.mu.Unlock()
 	switch {
-	case q.Do == "whole" || q.Do == "iran" || q.Do == "move" || q.Do == "updates":
+	case q.Do == "whole" || q.Do == "iran" || q.Do == "rest" || q.Do == "move" || q.Do == "updates":
 		about = map[bool]string{true: " on", false: " off"}[q.On]
 	case len(q.Keys) > 0:
 		about = fmt.Sprintf(" with %d configs", len(q.Keys))
 	}
 	switch q.Do {
-	case "whole", "iran", "move", "find", "stopfind", "all", "ping", "endping", "add", "remove", "use", "best", "dns", "forget", "updates", "look", "fetch", "stopfetch":
+	case "whole", "iran", "rest", "move", "find", "stopfind", "all", "ping", "endping", "add", "remove", "use", "best", "dns", "forget", "updates", "look", "fetch", "stopfetch":
 		note("asked for %s%s", q.Do, about)
 	}
 	switch q.Do {
@@ -314,6 +323,18 @@ func (a *App) Do(ctx context.Context, q Ask) (r Answer) {
 	case "iran":
 		a.store.change(func(d *data) { d.IranDirect = q.On })
 		a.remake(func() {})
+	case "rest":
+		a.store.change(func(d *data) { d.RestDirect = q.On })
+		a.remake(func() {})
+	case "rules": // a way for some apps, sites and addresses, and for those in a text. None takes theirs away
+		list, _ := places(q.Text)
+		if err := a.SetRules(append(q.Rules, list...), q.Way); err != nil {
+			return fail(err)
+		}
+	case "places":
+		return a.checkPlaces(q.Text)
+	case "apps":
+		return Answer{Apps: listApps()}
 	case "move":
 		a.store.change(func(d *data) { d.Stay = !q.On })
 		a.set(func() {})

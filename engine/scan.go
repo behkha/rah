@@ -99,7 +99,7 @@ func pingEdge(ctx context.Context, line Line, addr string, port int, secure bool
 func plainWay(line Line) (*Tunnel, error) {
 	inst, err := startCore(obj{"log": obj{"loglevel": "none"}, "outbounds": []obj{{"tag": "out", "protocol": "freedom",
 		"streamSettings": obj{"sockopt": obj{"interface": line.Iface},
-			"finalmask": obj{"tcp": []obj{{"type": "fragment", "settings": Setup{Hello: HelloSplit}.fragment()}}}}}}}, nil)
+			"finalmask": obj{"tcp": []obj{{"type": "fragment", "settings": Setup{Hello: HelloSplit}.fragment()}}}}}}}, nil, nil)
 	if err != nil {
 		return nil, err
 	}

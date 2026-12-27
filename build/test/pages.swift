@@ -31,6 +31,8 @@ let steps: [(String, String?)] = [
   (press("#gear"), "settings"),
   ("[...document.querySelectorAll('#sets section')].find(s => s.textContent.startsWith('Networks')).querySelector('.row').click()", "network"), (press("#back"), nil),
   ("document.querySelector('#toupdate').click()", "update"), (press("#back"), nil),
+  (row("Apps and sites"), nil), ("document.querySelector('#rulelist .cf')?.click()", "rules"),
+  (press("#toapps"), "apps"), (press("#back"), nil), (press("#tosites"), "sites"), (press("#back"), nil), (press("#back"), nil),
   (row("DNS"), nil), ("document.querySelectorAll('#dnslist .pick')[5].click()", nil),
   ("document.querySelector('#dnsown').value = '1.2.3'; " + press("#dnssave"), "dns"),
 ]

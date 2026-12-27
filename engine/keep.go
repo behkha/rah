@@ -330,7 +330,7 @@ func (a *App) health(ctx context.Context, c *conn) time.Duration {
 			a.mu.Lock()
 			root := a.root
 			a.mu.Unlock()
-			c.watch.programs(root)
+			c.watch.programs(root, c.spec)
 		}
 		if !shown { // switched off and on again before anything was taken down
 			a.set(func() {
@@ -468,18 +468,29 @@ func (a *App) bring(ctx context.Context, c *conn, p Pick) error {
 		return errors.New("this config is gone")
 	}
 	a.mu.Lock()
-	line, declined := a.line, a.declined
+	line, declined, near := a.line, a.declined, slices.Clone(a.ownDNS)
 	a.mu.Unlock()
 	s := Spec{Link: r.Link.Raw, Front: r.Front, Addr: r.addr(), Setup: r.Setup, ECH: r.ECH, Iface: line.Iface}
 	choice, last := "", 0
 	a.store.read(func(d *data) {
 		s.Whole, s.IranDirect, choice, last = !d.Browsers && !declined, d.IranDirect, d.DNS, d.Port
+		s.RestDirect = d.RestDirect
+		for _, r := range d.Rules {
+			if r, err := r.tidied(); err == nil { // the file may be another version's: a rule less is better than no connection
+				r.Title = ""
+				s.Rules = append(s.Rules, r)
+			}
+		}
 	})
 	if s.Whole {
 		s.DNS = nameServers(ctx, choice, line)
+		if slices.ContainsFunc(s.Rules, func(r Rule) bool { return r.Kind == RuleSite && r.Way == WayDirect }) {
+			near = slices.DeleteFunc(near, func(d string) bool { return publicDNS[d] != "" }) // see there
+			s.LineDNS = near[:min(2, len(near))]
+		}
 	}
 	if c.up {
-		s.Port = c.spec.Port
+		s.Port, s.Own = c.spec.Port, c.spec.Own
 		var err error
 		if s.sameFrame(c.spec) {
 			if err = c.swap(ctx, s); err == nil {
@@ -498,6 +509,7 @@ func (a *App) bring(ctx context.Context, c *conn, p Pick) error {
 	if s.Port = freePort(last); s.Port != last {
 		a.store.change(func(d *data) { d.Port = s.Port })
 	}
+	s.Own = anyPort(s.Port)
 	if err := a.start(ctx, c, &s); err != nil {
 		note("%s did not start: %v", a.words(p), err)
 		c.down()
@@ -509,7 +521,8 @@ func (a *App) bring(ctx context.Context, c *conn, p Pick) error {
 		c.down()
 		return err
 	}
-	note("on %s: up in %.1f s, whole computer %v, local port %d, %d name servers of the person's own choice", a.words(p), time.Since(t0).Seconds(), s.Whole, s.Port, len(s.DNS))
+	note("on %s: up in %.1f s, whole computer %v, local port %d, %d name servers of the person's own choice, %d rules, the rest direct %v",
+		a.words(p), time.Since(t0).Seconds(), s.Whole, s.Port, len(s.DNS), len(s.Rules), s.RestDirect)
 	a.settle(c, p)
 	return nil
 }
@@ -524,7 +537,7 @@ func (a *App) settle(c *conn, p Pick) {
 		if !a.want {
 			return // turned off in the last moment; the next step takes it down
 		}
-		a.now, a.phase, a.note, a.port = &p, On, nil, c.spec.Port
+		a.now, a.phase, a.note, a.port = &p, On, nil, c.spec.ownPort()
 		a.covers = map[bool]string{true: "whole", false: "browsers"}[c.spec.Whole]
 		a.now = a.standing()
 	})
@@ -666,7 +679,7 @@ func (c *conn) verify(ctx context.Context) error {
 }
 
 func (c *conn) page(ctx context.Context, limit time.Duration) (time.Duration, error) {
-	return get204(ctx, throughPort(c.spec.Port, limit))
+	return get204(ctx, throughPort(c.spec.ownPort(), limit))
 }
 
 func throughPort(port int, limit time.Duration) *http.Client {
@@ -686,6 +699,19 @@ func freePort(last int) int {
 		}
 	}
 	return 21080
+}
+
+// anyPort is a free one besides that one, 0 when there is none. Nobody has to know it, so it can be another one each time.
+func anyPort(not int) int {
+	for range 5 {
+		if l, err := net.Listen("tcp", "127.0.0.1:0"); err == nil {
+			l.Close()
+			if p := l.Addr().(*net.TCPAddr).Port; p != not {
+				return p
+			}
+		}
+	}
+	return 0
 }
 
 func pause(ctx context.Context, d time.Duration) {

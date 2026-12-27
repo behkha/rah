@@ -68,7 +68,7 @@ type App struct {
 	phase    string
 	now      *Pick
 	covers   string // what the running connection covers: whole, browsers
-	port     int    // its local port
+	port     int    // its local port for what the app itself asks for
 	note     *Note
 	progress *Progress
 	find     *finding
@@ -107,8 +107,8 @@ func (a *App) Run(ctx context.Context, resume bool) {
 	note("==== Rah %s starts, %s %s, wants helper %s", Version, runtime.GOOS, runtime.GOARCH, helperVersion)
 	catchCrash(filepath.Join(filepath.Dir(a.store.path), "crash.txt"))
 	a.store.read(func(d *data) {
-		note("settings: whole computer %v, DNS %s, Iranian sites direct %v, moves by itself %v, was on %v, %d links",
-			!d.Browsers, first(d.DNS, "automatic"), d.IranDirect, !d.Stay, d.WasOn, len(d.Links))
+		note("settings: whole computer %v, DNS %s, Iranian sites direct %v, %d rules, the rest direct %v, moves by itself %v, was on %v, %d links",
+			!d.Browsers, first(d.DNS, "automatic"), d.IranDirect, len(d.Rules), d.RestDirect, !d.Stay, d.WasOn, len(d.Links))
 	})
 	if port := a.store.port(); port > 0 && !Rehearsal {
 		clearSystemProxy(port) // a crash may have left it behind

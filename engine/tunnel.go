@@ -78,8 +78,8 @@ func (r Route) direct(list []*core.OutboundHandlerConfig, tag string) error {
 	return nil
 }
 
-// startCore runs the core with a JSON-shaped config whose outbound "proxy" is the route.
-func startCore(cfg obj, r *Route) (inst *core.Instance, err error) {
+// startCore runs the core with a JSON-shaped config whose outbound "proxy" is the route. apps are the apps its rules speak of.
+func startCore(cfg obj, r *Route, apps *owners) (inst *core.Instance, err error) {
 	defer caught(&err)
 	data, err := json.Marshal(cfg)
 	if err != nil {
@@ -100,7 +100,7 @@ func startCore(cfg obj, r *Route) (inst *core.Instance, err error) {
 	if err != nil {
 		return nil, fmt.Errorf("the core did not start: %w", err)
 	}
-	inst.Dispatcher = ownWay{inst.Dispatcher, inst.Router} // before the inbounds, which hand their connections to it
+	inst.Dispatcher = ownWay{inst.Dispatcher, inst.Router, apps} // before the inbounds, which hand their connections to it
 	for i := 0; i < len(in) && err == nil; i++ {
 		err = core.AddInboundHandler(inst, in[i])
 	}
@@ -116,7 +116,7 @@ func startCore(cfg obj, r *Route) (inst *core.Instance, err error) {
 
 // OpenTunnel starts a core that sends everything through one route, bound to iface.
 func OpenTunnel(r Route, iface string) (*Tunnel, error) {
-	inst, err := startCore(obj{"log": obj{"loglevel": "none"}, "outbounds": []obj{r.outbound("proxy", iface)}}, &r)
+	inst, err := startCore(obj{"log": obj{"loglevel": "none"}, "outbounds": []obj{r.outbound("proxy", iface)}}, &r, nil)
 	if err != nil {
 		return nil, err
 	}

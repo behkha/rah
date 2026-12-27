@@ -4,7 +4,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
+	"net/netip"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 
@@ -14,7 +17,7 @@ import (
 )
 
 // Spec describes the running connection. The privileged helper gets exactly this and builds the core's config itself:
-// nothing in it can name a file, a program or any setting the app does not know.
+// nothing in it can name a file or any setting the app does not know, and the programs its rules name are only compared with.
 type Spec struct {
 	Link       string       `json:"link"`
 	Front      bool         `json:"front"`
@@ -23,9 +26,13 @@ type Spec struct {
 	ECH        string       `json:"ech,omitempty"`
 	Iface      string       `json:"iface"`
 	Port       int          `json:"port"`  // local proxy port, 0 for none
+	Own        int          `json:"own"`   // another one, 0 for none, for what the app itself asks for: always through the tunnel
 	Whole      bool         `json:"whole"` // the whole computer, through a virtual network card
 	IranDirect bool         `json:"iranDirect"`
-	DNS        []NameServer `json:"dns,omitempty"` // the person's own choice; empty asks encrypted servers through the tunnel
+	Rules      []Rule       `json:"rules,omitempty"`   // the person's own, for apps, sites and addresses
+	RestDirect bool         `json:"restDirect"`        // everything without a rule skips the tunnel
+	DNS        []NameServer `json:"dns,omitempty"`     // the person's own choice; empty asks encrypted servers through the tunnel
+	LineDNS    []string     `json:"lineDNS,omitempty"` // the line's own name servers, for sites that skip the tunnel by a rule
 }
 
 func (s Spec) route() (Route, error) {
@@ -36,14 +43,21 @@ func (s Spec) route() (Route, error) {
 	if !isIP(s.Addr) {
 		return Route{}, errors.New("the server address is not known yet")
 	}
-	if s.Port != 0 && (s.Port < 1024 || s.Port > 65535) {
-		return Route{}, errors.New("the local port is out of range")
+	for _, p := range []int{s.Port, s.Own} {
+		if p != 0 && (p < 1024 || p > 65535) {
+			return Route{}, errors.New("the local port is out of range")
+		}
 	}
 	return Route{Link: l, Front: s.Front, Addr: s.Addr, Setup: s.Setup, ECH: s.ECH}, nil
 }
 
+// ownPort is where the app asks for something itself. A rule of the person's about Google or GitHub must neither keep it from
+// noticing that the route is dead nor make it leave one that works.
+func (s Spec) ownPort() int { return first2(s.Own, s.Port) }
+
 const (
 	tunName = "Rah"
+	ownTag  = "own" // the inbound at Spec.Own
 	iranDNS = "217.218.155.155"
 
 	// The virtual card has two pairs of addresses, one for traffic and one for name lookups alone.
@@ -67,6 +81,9 @@ func init() {
 		tunDNS, nameSide = nameSide, tunDNS
 	}
 }
+
+// filterRange is where the filter leads those who ask for a blocked site.
+var filterRange = []string{"10.10.34.0/24"}
 
 var privateRanges = []string{"10.0.0.0/8", "100.64.0.0/10", "127.0.0.0/8", "169.254.0.0/16", "172.16.0.0/12", "192.168.0.0/16",
 	"224.0.0.0/4", "255.255.255.255/32", "::1/128", "fc00::/7", "fe80::/10", "ff00::/8"}
@@ -95,11 +112,25 @@ func StartLive(s Spec) (*Live, error) {
 			return nil, errors.New("a DNS address is not valid")
 		}
 	}
+	for _, d := range s.LineDNS {
+		if a, err := netip.ParseAddr(d); err != nil || !a.Is4() {
+			return nil, errors.New("a DNS address is not valid")
+		}
+	}
+	s.Rules = slices.Clone(s.Rules)
+	for i, x := range s.Rules {
+		if s.Rules[i], err = x.tidied(); err != nil {
+			return nil, err
+		}
+	}
 	sniff := obj{"enabled": true, "destOverride": []string{"http", "tls", "quic"}, "routeOnly": true}
 	var inbounds []obj
 	if s.Port > 0 {
 		inbounds = append(inbounds, obj{"tag": "local", "listen": "127.0.0.1", "port": s.Port, "protocol": "mixed",
 			"settings": obj{"auth": "noauth", "udp": true}, "sniffing": sniff})
+	}
+	if s.Own > 0 {
+		inbounds = append(inbounds, obj{"tag": ownTag, "listen": "127.0.0.1", "port": s.Own, "protocol": "mixed", "settings": obj{"auth": "noauth"}})
 	}
 	card := tunName
 	if s.Whole {
@@ -114,25 +145,67 @@ func StartLive(s Spec) (*Live, error) {
 			t["desc"] = tunName
 			t["autoSystemWfpBlockLeak"] = []string{"dns", "misconfigtun"}
 		}
-		inbounds = append(inbounds, obj{"tag": "tun", "protocol": "tun", "settings": t, "sniffing": sniff})
+		// The card comes up before the ports. The core looks for the apps of this computer's addresses alone, and it reads those
+		// once a minute: with a program at a port already, the card's would be missing.
+		inbounds = append([]obj{{"tag": "tun", "protocol": "tun", "settings": t, "sniffing": sniff}}, inbounds...)
 	}
 
 	// First match wins. The first outbound is "block": if the proxy is missing for a moment during a change of route,
-	// nothing leaves in the clear.
-	rules := []obj{
+	// nothing leaves in the clear. Of the person's own rules those for sites come first, then addresses, then apps, but an app
+	// that is blocked is so everywhere. Neither a rule for an app nor the way of the rest changes that addresses in the house
+	// are reached directly and that Iranian sites skip the tunnel if the person wants them to.
+	var rules []obj
+	send := func(way string, match obj) {
+		if way == WayTunnel && r.Link.Network != "hysteria" {
+			// QUIC inside a tunnel over TCP is slow. Refused, browsers fall back to TCP at once.
+			quic := maps.Clone(match)
+			quic["network"], quic["port"], quic["outboundTag"] = "udp", 443, "block"
+			rules = append(rules, quic)
+		}
+		match["outboundTag"] = exits[way]
+		rules = append(rules, match)
+	}
+	apps, sites, addresses := newOwners(s.Rules), narrowFirst(s.Rules, RuleSite), narrowFirst(s.Rules, RuleAddress)
+	rules = append(rules,
+		obj{"inboundTag": []string{ownTag}, "outboundTag": "proxy"},
+		obj{"user": []string{appUser + WayBlock}, "outboundTag": "block"},
 		// The filter's own answers for blocked sites. A program that still holds one gets the real site: the server reads
 		// the name from the request.
-		{"ip": []string{"10.10.34.0/24"}, "outboundTag": "proxy"},
-		{"ip": []string{iranDNS}, "outboundTag": "direct"},
-		{"inboundTag": []string{"names-direct"}, "outboundTag": "direct"},
-		{"inboundTag": []string{"names"}, "outboundTag": "proxy"},
-		{"port": 53, "outboundTag": "dns"},
-		{"ip": privateRanges, "outboundTag": "direct"},
-	}
+		obj{"ip": filterRange, "outboundTag": "proxy"},
+		obj{"ip": []string{iranDNS}, "outboundTag": "direct"},
+		obj{"inboundTag": []string{"names-direct"}, "outboundTag": "direct"},
+		obj{"inboundTag": []string{"names"}, "outboundTag": "proxy"},
+		obj{"port": 53, "outboundTag": "dns"},
+	)
 	var servers []any
+	for _, g := range sites {
+		names := make([]string, len(g.names))
+		for i, n := range g.names {
+			names[i] = "domain:" + n
+		}
+		send(g.way, obj{"domain": names})
+		// The core asks the first server that is there for a name, so these have the order of the rules. Where a site is nearest
+		// without the tunnel only the line's own servers know, and names inside a company nobody else knows at all.
+		switch g.way {
+		case WayDirect:
+			for _, d := range s.LineDNS {
+				servers = append(servers, obj{"address": d, "domains": names, "skipFallback": true, "tag": "names-direct", "unexpectedIPs": filterRange, "timeoutMs": 1500})
+			}
+		case WayTunnel:
+			servers = append(servers, obj{"address": "https://1.1.1.1/dns-query", "domains": names, "skipFallback": true})
+		}
+	}
+	for _, g := range addresses {
+		send(g.way, obj{"ip": g.names})
+	}
+	rules = append(rules, obj{"ip": privateRanges, "outboundTag": "direct"})
+	if s.IranDirect {
+		// skipFallback: without it this server is asked about every other site as well, and answers with the filter's address.
+		servers = append(servers, obj{"address": iranDNS, "domains": iranianSites, "skipFallback": true})
+	}
 	for _, d := range s.DNS {
 		// An answer from the filter's own range counts as none: the next server is asked instead.
-		o := obj{"address": d.Addr, "unexpectedIPs": []string{"10.10.34.0/24"}, "timeoutMs": 2500}
+		o := obj{"address": d.Addr, "unexpectedIPs": filterRange, "timeoutMs": 2500}
 		if d.Direct {
 			o["tag"] = "names-direct"
 			if isIP(d.Addr) { // some of these also carry the traffic of the sites they answer for
@@ -144,14 +217,14 @@ func StartLive(s Spec) (*Live, error) {
 	servers = append(servers, "https://1.1.1.1/dns-query", "https://8.8.8.8/dns-query")
 	if s.IranDirect {
 		rules = append(rules, obj{"domain": iranianSites, "outboundTag": "direct"}, obj{"ip": iranianRanges(), "outboundTag": "direct"})
-		// skipFallback: without it this server is asked about every other site as well, and answers with the filter's address.
-		servers = append([]any{obj{"address": iranDNS, "domains": iranianSites, "skipFallback": true}}, servers...)
 	}
-	if r.Link.Network != "hysteria" {
-		// QUIC inside a tunnel over TCP is slow. Refused, browsers fall back to TCP at once.
-		rules = append(rules, obj{"network": "udp", "port": 443, "outboundTag": "block"})
+	send(WayDirect, obj{"user": []string{appUser + WayDirect}})
+	send(WayTunnel, obj{"user": []string{appUser + WayTunnel}})
+	send(s.rest(), obj{"network": "tcp,udp"})
+	strategy := "AsIs"
+	if !s.Whole && len(addresses) > 0 { // browsers only give names. They are looked up, or no rule for an address would ever count
+		strategy = "IPOnDemand"
 	}
-	rules = append(rules, obj{"network": "tcp,udp", "outboundTag": "proxy"})
 
 	direct := obj{"tag": "direct", "protocol": "freedom"}
 	if s.Iface != "" {
@@ -160,9 +233,9 @@ func StartLive(s Spec) (*Live, error) {
 	inst, err := startCore(obj{
 		"log": obj{"loglevel": "none"}, "inbounds": inbounds,
 		"outbounds": []obj{{"tag": "block", "protocol": "blackhole"}, r.outbound("proxy", s.Iface), direct, {"tag": "dns", "protocol": "dns"}},
-		"routing":   obj{"domainStrategy": "AsIs", "rules": rules},
+		"routing":   obj{"domainStrategy": strategy, "rules": rules},
 		"dns":       obj{"tag": "names", "servers": servers, "queryStrategy": "UseIPv4"},
-	}, &r)
+	}, &r, apps)
 	if err != nil {
 		return nil, err
 	}
@@ -219,7 +292,8 @@ func (v *Live) Swap(s Spec) (err error) {
 // Same says whether only the route differs between two specs, so that Swap is enough.
 func (s Spec) sameFrame(o Spec) bool {
 	hy := func(x Spec) bool { return strings.HasPrefix(x.Link, "hy") }
-	return s.Iface == o.Iface && s.Port == o.Port && s.Whole == o.Whole && s.IranDirect == o.IranDirect && hy(s) == hy(o) && sameServers(s.DNS, o.DNS)
+	return s.Iface == o.Iface && s.Port == o.Port && s.Own == o.Own && s.Whole == o.Whole && s.IranDirect == o.IranDirect && hy(s) == hy(o) &&
+		sameServers(s.DNS, o.DNS) && s.RestDirect == o.RestDirect && slices.Equal(s.Rules, o.Rules) && slices.Equal(s.LineDNS, o.LineDNS)
 }
 
 // Stop ends the connection and puts the system's settings back.

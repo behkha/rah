@@ -13,9 +13,9 @@ Pick the checks the change can break, cheapest first. A pass holds only for the 
 |---|---|
 | anything | 1 |
 | `measure.go`, `search.go`, `setup.go`, `outbound.go`, `link.go`, `scan.go` | 2 |
-| `app.go`, `keep.go`, `find.go`, `ping.go`, `update.go`, `config.go`, `api.go`, `store.go`, `log.go` | 3 |
+| `app.go`, `keep.go`, `find.go`, `ping.go`, `update.go`, `config.go`, `api.go`, `store.go`, `log.go`, `rules.go` | 3 |
 | `ui/` | 4 |
-| `live.go`, `udp.go`, `names*`, `helper*`, `sysproxy*`, `line*`, `update_*`, `main.go`, `build/` | 5 on the Mac, 6 on Windows |
+| `live.go`, `udp.go`, `names*`, `helper*`, `sysproxy*`, `line*`, `update_*`, `rules.go`, `owner*`, `main.go`, `build/` | 5 on the Mac, 6 on Windows |
 
 Before you start
 - The installed `/Applications/Rah.app` carries the owner's internet and usually this conversation as well. Never kill it.
@@ -96,6 +96,13 @@ A raised `helperVersion` makes the app ask for the Mac's password once: the owne
 - On: a page opens in Chrome or the browser pane. curl is no proof: some lines let its greeting through and drop Chrome's.
 - `curl https://www.cloudflare.com/cdn-cgi/trace` shows the server's country, and
   `dscacheutil -q host -a name www.youtube.com` a real address.
+- On, with rules: `curl -s https://www.cloudflare.com/cdn-cgi/trace | grep ip=` shows the operator's address once the program `curl`
+  skips the tunnel, and once Terminal does instead; it gets nothing while `curl` is blocked. With Safari set to skip the tunnel that
+  page shows the operator's address in Safari and the server's in Chrome: Safari leaves the network to a program of the system.
+  A site that skips the tunnel, `cloudflare.com`, does it in every app. With "Everything else skips the tunnel" on and `gstatic.com`
+  set to skip it too, Rah stays connected and still finds out when the config dies.
+- What finding the apps costs is in the log every five minutes: "apps looked for since", how many were not found and the longest
+  look. Nobody has measured it on a Mac yet, on Linux it was 3 ms: write it down here.
 - Off: `netstat -rn -f inet | grep 172.19.0` and `scutil --dns | grep 172.19.0` are both empty.
 - Browsers only: `scutil --proxy` shows 127.0.0.1, `nscurl` leaves through the server, plain `curl` does not. Gone after Off.
 

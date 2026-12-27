@@ -61,6 +61,23 @@ Closing the window leaves the connection on. Rah stays in the menu bar on a Mac 
   offers the others there. While Rah is testing a long list, **Choose configs** on the first page cuts it down.
 - A subscription has the name its provider gave it. To choose one yourself, put it behind the address: `https://…#My name`.
 
+## Apps and sites
+
+**Apps and sites** in the settings sends an app, a site or an address its own way: through the tunnel, past it, or nowhere.
+
+- A site counts with everything under it: a rule for `example.com` holds for `mail.example.com` too, unless that has one of its
+  own. Addresses can be ranges, like `10.8.0.0/16`.
+- A rule for a site or an address counts before one for an app. Only a blocked app is blocked wherever it goes.
+- **Everything else skips the tunnel** turns it round: then only the apps and sites you chose use it.
+- Iranian sites skip the tunnel also for an app that uses it. Give such a site a rule of its own, or turn that off.
+- Rah knows an app by its name, so a rule holds after an update. A program that is not in the list can be typed in: `ssh`, or
+  `curl`. On a Mac a rule for Terminal is also for what you start there.
+- A site is known by its name in the request. Programs that send none, `ssh` for example, only follow rules for apps and addresses.
+- While **Cover the whole computer** is off, only browsers and similar apps follow the rules.
+- Names are looked up through the tunnel, so sites with servers all over the world may answer an app that skips it from far away.
+  **DNS**, **This computer’s own** changes that. A site with a rule to skip the tunnel is looked up on your own line anyway.
+- Each change renews the connection, and downloads that are running break off.
+
 ## Good to know
 
 - For your phone, click the code sign beside the config’s name and scan the code with the phone’s own app, V2Box 10.2 on an
@@ -100,10 +117,11 @@ to the Trash. Your links stay in `~/Library/Application Support/Rah` until you d
   - `ping.go`: whether configs answer, and how long the way is.
   - `update*.go`: a newer version of the app, from the question to the installer.
   - `app.go`, `keep.go`, `live.go`: following the network, holding the connection to what the person wants, the tunnel.
+  - `rules.go`, `owner*.go`: apps, sites and addresses with a way of their own, and which app a connection is from.
   - `names*.go`, `sysproxy_*.go`, `store.go`, `api.go`: DNS, browsers only, saved results, what the window asks for.
   - `log.go`: what goes into the log, and what is taken out of it first.
 - `engine/helper*.go` the part that carries the whole computer's traffic. It runs with system rights, takes a link, an
-  address and a setup, and builds the core's config itself. Raise `helperVersion` when it changes.
+  address, a setup and the rules, and builds the core's config itself. Raise `helperVersion` when it changes.
 - `ui/` the window: plain HTML, CSS and JavaScript, no build step.
 - `main.go` window, tray icon, start at login (Wails v3).
 - `cmd/icons` draws the logo in every size: `go run ./cmd/icons`.

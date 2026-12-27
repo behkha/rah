@@ -8,6 +8,8 @@ const button = (cls, text, run) => { const b = el("button", cls, text); b.onclic
 const text = (id, t) => { if ($(id).textContent !== t) $(id).textContent = t; };
 const big = (id, t) => { text(id, t); $(id).classList.toggle("long", t.length > 11); };
 const use = (id, name) => $(id).setAttribute("href", `#${name}-i`);
+const told = (cls, ic, words) => { const e = el("div", "row"), s = el("span", cls); s.append(icon(ic)); e.append(s, el("span", "", words)); return e; };
+const toggle = (words, on, run) => { const l = el("label", "row"), i = el("input", "tgl"); i.type = "checkbox"; i.checked = on; i.onchange = () => run(i.checked); l.style.color = "inherit"; l.append(el("span", "", words), i); return l; };
 
 let S = null, page = "home", back = [], opened = "", netKey = "", adding = false, noteTimer = 0;
 
@@ -54,7 +56,7 @@ function home() {
   big("name", name);
   const line = lineName[kind] ?? "this line";
   const [ic, words, label, mic, cmd] = {
-    on: ["ok", "Connected", "Disconnect", "pow", "disconnect"],
+    on: ["ok", !S.rest ? "Connected" : usesTunnel() ? "Connected for what you chose" : "Connected, but nothing uses it", "Disconnect", "pow", "disconnect"],
     connecting: ["dots", n?.known ? "Connecting" : "Trying your configs", "Stop", "off", "disconnect"],
     ending: ["dots", "Disconnecting", "Connect", "pow", "connect"],
     noline: ["warn", S.line ? `No internet on ${line}` : "This computer is offline", "Try again", "again", "connect"],
@@ -254,7 +256,7 @@ let checkTimer = 0;
 $("links").oninput = () => { clearTimeout(checkTimer); checkTimer = setTimeout(check, 150); };
 async function check() {
   const r = await call("/api/do", { do: "check", text: $("links").value }), rows = [];
-  const row = (cls, ic, words) => { const e = el("div", "row"); const s = el("span", cls); s.append(icon(ic)); e.append(s, el("span", "", words)); rows.push(e); };
+  const row = (...what) => rows.push(told(...what));
   if (r.count) row("ok", "ok", r.count === 1 ? "1 config ready" : `${r.count} configs ready`);
   if (r.subs) row("ok", "ok", r.subs === 1 ? "1 subscription" : `${r.subs} subscriptions`);
   if (r.known) row("", "dots", `${r.known} already here`);
@@ -268,7 +270,7 @@ $("doadd").onclick = async () => {
   adding = true; $("doadd").disabled = true; text("doadd", "Adding…");
   const r = await act("add", { text: $("links").value });
   adding = false;
-  if (r.error) { const e = el("div", "row"), s = el("span", "er"); s.append(icon("warn")); e.append(s, el("span", "", r.error)); $("found").replaceChildren(e); $("found").hidden = false; $("doadd").disabled = false; text("doadd", "Try again"); return; }
+  if (r.error) { $("found").replaceChildren(told("er", "warn", r.error)); $("found").hidden = false; $("doadd").disabled = false; text("doadd", "Try again"); return; }
   $("links").value = ""; check(); await refresh(); go("home", true);
 };
 
@@ -322,11 +324,11 @@ function markdown(t) {
 let looked = ""; // what came of looking for a newer version just now
 function settings() {
   const block = (title, ...rows) => el("section", "", el("h3", "", title), el("div", "blk", ...rows));
-  const toggle = (words, on, run) => { const l = el("label", "row"), i = el("input", "tgl"); i.type = "checkbox"; i.checked = on; i.onchange = () => run(i.checked); l.style.color = "inherit"; l.append(el("span", "", words), i); return l; };
   const link = (words, value, run) => { const b = button("row", "", run), v = el("span", "v", el("span", "", value)); v.append(icon("chev")); b.append(el("span", "", words), v); return b; };
   const out = [block("Connection",
     toggle("Cover the whole computer", S.whole, on => act("whole", { on })),
     toggle("Iranian sites skip the tunnel", S.iran, on => act("iran", { on })),
+    link("Apps and sites", S.rules.length === 1 ? "1 rule" : S.rules.length ? `${S.rules.length} rules` : "No rules", () => go("rules")),
     ...(S.whole ? [link("DNS", dnsName(S.dns), () => { dnsPick = ownText(S.dns) ? "own" : S.dns; $("dnsown").value = ownText(S.dns); said(""); go("dns"); })] : []),
     toggle("Move to a better config by itself", S.move, on => act("move", { on })),
     toggle("Open when the computer starts", S.login, on => call("/api/login", { on }).then(refresh)))];
@@ -347,6 +349,67 @@ function settings() {
   out.push(block("Updates", toggle("Look for new versions", S.look, on => act("updates", { on })), S.update ? link(`Rah ${S.update.version}`, { out: "Get it", loading: `${part100(S.update)}%`, ready: "Ready" }[S.update.state], () => go("update")) : now));
   keep($("sets"), () => $("sets").replaceChildren(...out));
 }
+// ---- apps, sites and addresses with a way of their own ----
+const paths = { tunnel: ["Use the tunnel", "Uses the tunnel"], direct: ["Skip the tunnel", "Skips the tunnel"], block: ["Block", "Blocked"] };
+let ruleOpen = "", path = "", found = [], marked = new Map(), placeTimer = 0;
+const usesTunnel = () => S.rules.some(r => r.way === "tunnel");
+const ruleKey = r => `${r.kind} ${r.name.toLowerCase()}`;
+const pills = (on, run) => Object.entries(paths).map(([k, [words]]) => { const b = button("sbtn", words, () => run(k)); b.setAttribute("aria-pressed", k === on); return b; });
+const choosePath = id => keep($(id), () => $(id).replaceChildren(...pills(path, k => { path = k; draw(); })));
+function rules() {
+  text("rulesaid", !S.whole ? "Only browsers and similar apps are covered now. Other apps skip the tunnel, whatever you choose here."
+    : S.rest && !usesTunnel() ? "Nothing uses the tunnel now. Add the apps and sites that should."
+    : S.rules.length ? "A rule for a site or an address counts before one for an app."
+    : `Everything${S.iran ? " but Iranian sites" : ""} uses the tunnel. An app, a site or an address can go another way.`);
+  const box = $("rulelist");
+  keep(box, () => box.replaceChildren(...S.rules.flatMap(r => {
+    const key = ruleKey(r), open = ruleOpen === key, b = button("cf bare", "", () => { ruleOpen = open ? "" : key; draw(); }), give = way => act("rules", { rules: [r], way });
+    b.setAttribute("aria-expanded", open); b.append(el("span", "n", r.title), el("span", "m", paths[r.way][1]));
+    return open ? [b, el("div", "acts", ...pills(r.way, give), button("sbtn", "Remove", () => { ruleOpen = ""; give(""); }))] : [b];
+  })));
+  keep($("rest"), () => $("rest").replaceChildren(toggle("Everything else skips the tunnel", S.rest, on => act("rest", { on }))));
+}
+function toAdd(to) { path = S.rest ? "tunnel" : "direct"; go(to); } // what is worth a rule goes another way than the rest
+$("toapps").onclick = async () => {
+  marked = new Map(); $("appfind").value = ""; $("appsaid").hidden = true; toAdd("apps");
+  found = (await call("/api/do", { do: "apps" })).apps ?? []; draw();
+};
+$("tosites").onclick = () => toAdd("sites");
+function apps() {
+  const typed = $("appfind").value.trim(), low = typed.toLowerCase(), names = a => [a.title, a.name].map(n => n.toLowerCase()), box = $("applist");
+  const line = (a, words = a.title) => {
+    const key = ruleKey(a), l = el("label", "cf"), i = el("input", "tick"), has = S.rules.find(r => ruleKey(r) === key);
+    i.type = "checkbox"; i.checked = marked.has(key); i.onchange = () => { i.checked ? marked.set(key, a) : marked.delete(key); draw(); };
+    l.append(i, el("span", "n", words), el("span", "q", has ? paths[has.way][1] : "")); return l;
+  };
+  const rows = found.filter(a => names(a).some(n => n.includes(low))).map(a => line(a));
+  if (typed && !found.some(a => names(a).includes(low))) rows.push(line({ kind: "app", name: typed, title: "" }, `A program named “${typed}”`));
+  keep(box, () => box.replaceChildren(...rows));
+  choosePath("appway");
+  $("doapps").disabled = !marked.size; text("doapps", marked.size > 1 ? `Add ${marked.size} apps` : "Add");
+}
+$("appfind").oninput = () => draw();
+$("doapps").onclick = async () => {
+  const r = await act("rules", { rules: [...marked.values()], way: path });
+  if (!r.error) return goBack();
+  text("appsaid", r.error); $("appsaid").hidden = false;
+};
+const sites = () => choosePath("siteway");
+$("places").oninput = () => { clearTimeout(placeTimer); placeTimer = setTimeout(checkPlaces, 150); };
+async function checkPlaces() {
+  const r = await call("/api/do", { do: "places", text: $("places").value }), rows = [];
+  if (r.count) rows.push(told("ok", "ok", `${r.count} ready`));
+  if (r.known) rows.push(told("", "dots", r.known === 1 ? "1 has a rule already, which changes" : `${r.known} have a rule already, which changes`));
+  for (const b of r.bad ?? []) rows.push(told("er", "warn", `${b.name}: ${b.reason}`));
+  $("placed").replaceChildren(...rows); $("placed").hidden = !rows.length;
+  $("dosites").disabled = !r.count; text("dosites", r.count > 1 ? `Add ${r.count}` : "Add");
+}
+$("dosites").onclick = async () => {
+  const r = await act("rules", { text: $("places").value, way: path });
+  if (r.error) return $("placed").replaceChildren(told("er", "warn", r.error));
+  $("places").value = ""; goBack();
+};
+
 // ---- DNS ----
 const servers = [["", "Automatic"], ["system", "This computer’s own"], ["1.1.1.1", "Cloudflare"], ["8.8.8.8", "Google"], ["9.9.9.9", "Quad9"], ["own", "My own"]];
 const ownText = d => servers.some(([k]) => k === d) ? "" : d;
@@ -391,6 +454,7 @@ function go(to, clean) {
   if (to === "settings") looked = ""; if (to === "update") handing = "";
   document.body.classList.toggle("sub-open", to !== "home");
   if (to === "add") { check(); $("links").focus(); }
+  if (to === "rules") ruleOpen = ""; if (to === "apps") $("appfind").focus(); if (to === "sites") { checkPlaces(); $("places").focus(); }
   draw();
 }
 function goBack() { const to = back.pop() ?? "home"; page = ""; go(to); back.pop(); }
@@ -400,7 +464,7 @@ addEventListener("keydown", e => { if (e.key === "Escape" && page !== "home") go
 $("min").onclick = () => call("/api/window", { text: "min" });
 $("close").onclick = () => call("/api/window", { text: "close" });
 
-function draw() { if (S) ({ home, configs, choose, settings, dns, update }[page] ?? (() => { }))(); }
+function draw() { if (S) ({ home, configs, choose, settings, dns, update, rules, apps, sites }[page] ?? (() => { }))(); }
 let last = "", busy = false;
 async function refresh() {
   if (busy || document.hidden && S) return;

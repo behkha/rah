@@ -93,6 +93,32 @@
   <button class="cbtn wide" id="dnssave">Save</button>
 </main>
 
+<main id="rules" class="page sub" hidden>
+  <div class="head"><h2>Apps and sites</h2></div>
+  <p class="said" id="rulesaid"></p>
+  <div class="paths"><button class="sbtn" id="toapps">Add apps</button><button class="sbtn" id="tosites">Add sites</button></div>
+  <div class="scroll list" id="rulelist"></div>
+  <div class="blk" id="rest"></div>
+</main>
+
+<main id="apps" class="page sub" hidden>
+  <div class="head"><h2>Add apps</h2></div>
+  <input id="appfind" aria-label="Find an app" spellcheck="false" autocomplete="off" placeholder="Search, or type a program’s name">
+  <div class="scroll list" id="applist"></div>
+  <p class="said er" id="appsaid" role="status" hidden></p>
+  <div class="paths" id="appway" role="group" aria-label="What they do"></div>
+  <button class="cbtn wide" id="doapps"></button>
+</main>
+
+<main id="sites" class="page sub" hidden>
+  <div class="head"><h2>Add sites</h2></div>
+  <label for="places">Sites or addresses, one per line. A site counts with everything under it.</label>
+  <textarea id="places" spellcheck="false" autocomplete="off" autocapitalize="off" placeholder="example.com&#10;10.0.0.0/8"></textarea>
+  <div class="blk scroll" id="placed" hidden></div>
+  <div class="paths" id="siteway" role="group" aria-label="What they do"></div>
+  <button class="cbtn wide" id="dosites" disabled></button>
+</main>
+
 <main id="net" class="page sub" hidden>
   <div class="head"><h2>Network</h2></div>
   <label for="nname">Name</label><input id="nname" maxlength="24" autocomplete="off">
