@@ -88,6 +88,7 @@ jobs:
         run: |
           hdiutil attach -quiet -nobrowse -mountpoint /tmp/rah dist/Rah.dmg
           ditto /tmp/rah/Rah.app /Applications/Rah.app
+          hdiutil detach -quiet /tmp/rah || true
           xattr -r -w com.apple.quarantine "0081;$(printf %x $(date +%s));Safari;" /Applications/Rah.app
           spctl --status || true
           sudo /Applications/Rah.app/Contents/MacOS/Rah install-helper $(id -u)

@@ -408,6 +408,7 @@ async function refresh() {
   try {
     const s = await call("/api/state"), j = JSON.stringify(s);
     if (j !== last) { last = j; S = s; document.documentElement.classList.toggle("windows", s.windows); draw(); }
+    if (s.toUpdate && page !== "update") go("update"); // from the menu by the clock
   } catch { } finally { busy = false; }
 }
 setInterval(refresh, 500);

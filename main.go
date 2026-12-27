@@ -105,8 +105,9 @@ func importFile(ctx context.Context, a *engine.App) {
 	}
 }
 
-// pages serves the window's files, the engine's state and the few things only the program itself can do.
-func pages(a *engine.App, extra func(cmd string, on bool, text string) error, login func() bool) http.Handler {
+// pages serves the window's files, the engine's state and the few things only the program itself can do. toUpdate says once that
+// the window was opened for the update.
+func pages(a *engine.App, extra func(cmd string, on bool, text string) error, login, toUpdate func() bool) http.Handler {
 	files, _ := fs.Sub(uiFiles, "ui")
 	m := http.NewServeMux()
 	m.Handle("/", http.FileServerFS(files))
@@ -116,9 +117,10 @@ func pages(a *engine.App, extra func(cmd string, on bool, text string) error, lo
 		w.Header().Set("Cache-Control", "no-store")
 		json.NewEncoder(w).Encode(struct {
 			engine.View
-			Windows bool `json:"windows"`
-			Login   bool `json:"login"`
-		}{a.State(), runtime.GOOS == "windows", login()})
+			Windows  bool `json:"windows"`
+			Login    bool `json:"login"`
+			ToUpdate bool `json:"toUpdate"`
+		}{a.State(), runtime.GOOS == "windows", login(), toUpdate()})
 	})
 	for _, name := range []string{"window", "copy", "login", "install", "releases"} {
 		m.HandleFunc("POST /api/"+name, func(w http.ResponseWriter, r *http.Request) {
@@ -156,7 +158,7 @@ func window(hidden bool) error {
 	}
 	var app *application.App
 	var win *application.WebviewWindow
-	var atLogin atomic.Bool
+	var atLogin, toUpdate atomic.Bool
 	show := func() { win.Show(); win.Focus() }
 	app = application.New(application.Options{
 		Name: "Rah", Description: "Finds the best way out of the network you are on.", Icon: appIcon,
@@ -193,7 +195,7 @@ func window(hidden bool) error {
 				return app.Browser.OpenURL(engine.Releases)
 			}
 			return nil
-		}, atLogin.Load)},
+		}, atLogin.Load, func() bool { return toUpdate.Swap(false) })},
 		Mac:     application.MacOptions{ApplicationShouldTerminateAfterLastWindowClosed: false},
 		Windows: application.WindowsOptions{DisableQuitOnLastWindowClosed: true, WebviewUserDataPath: filepath.Join(dataDir(), "webview"), AdditionalBrowserArgs: browserArgs},
 		SingleInstance: &application.SingleInstanceOptions{UniqueID: "app.rah", OnSecondInstanceLaunch: func(d application.SecondInstanceData) {
@@ -231,7 +233,7 @@ func window(hidden bool) error {
 		}
 	})
 	menu.AddSeparator()
-	fresh := menu.Add("").OnClick(func(*application.Context) { show() })
+	fresh := menu.Add("").OnClick(func(*application.Context) { toUpdate.Store(true); show() })
 	menu.Add("Open Rah").OnClick(func(*application.Context) { show() })
 	menu.Add("Quit").OnClick(func(*application.Context) { app.Quit() })
 	tray.SetMenu(menu)
@@ -328,12 +330,13 @@ func serve() error {
 	}
 	addr := "127.0.0.1:" + port
 	fmt.Println("http://" + addr)
+	no := func() bool { return false }
 	h := pages(a, func(cmd string, _ bool, _ string) error {
 		if cmd == "install" {
 			return a.Install()
 		}
 		return nil
-	}, func() bool { return false })
+	}, no, no)
 	return http.ListenAndServe(addr, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Host != addr && r.Host != "localhost:"+port { // a web page elsewhere that points its own name here
 			http.Error(w, "no", http.StatusForbidden)

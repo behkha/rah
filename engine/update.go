@@ -79,7 +79,7 @@ func (a *App) watchUpdates() {
 	a.mu.Lock()
 	due := a.online() && time.Since(a.update.asked) > time.Hour
 	a.mu.Unlock()
-	a.store.read(func(d *data) { due = due && !d.NoLook && time.Since(d.Looked) > 24*time.Hour })
+	a.store.read(func(d *data) { due = due && !d.NoLook && time.Since(d.Looked).Abs() > 24*time.Hour }) // the clock may have been ahead
 	if !due {
 		return
 	}
@@ -137,7 +137,13 @@ func (a *App) newest(ctx context.Context) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	c.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	onward := c.CheckRedirect
+	c.CheckRedirect = func(r *http.Request, via []*http.Request) error {
+		if strings.Contains(r.URL.Path, "/releases/tag/") {
+			return http.ErrUseLastResponse
+		}
+		return onward(r, via) // the project has a new name or a new owner, and GitHub leads there
+	}
 	res, err := ask(ctx, c, Releases+"/latest", "")
 	if err != nil {
 		return "", errors.New("GitHub gives no answer")
