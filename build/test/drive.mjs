@@ -104,6 +104,26 @@ try {
   s = await until(s => s.checked && !s.find, 240);
   check("the search ends with a ranking", !!s && s.configs.some(c => c.down > 0), s && s.configs.map(c => `${c.name} ${c.state} ${Math.round(c.down)}/${Math.round(c.up)} ${c.setup ?? ""}`).join("; "));
   check("still connected after the search", s?.phase === "on");
+  // What a person blocks has to end at once: held open, as the core does by itself for 30 to 90 seconds, it keeps programs waiting.
+  const rule = async (what, way) => {
+    const ups = () => rahlog().split(": up in ").length, had = ups();
+    await js(`fetch("/api/do",{method:"POST",headers:{"X-Rah":"1","Content-Type":"application/json"},body:JSON.stringify(${JSON.stringify({ do: "rules", way, ...what })})}).then(r=>r.json())`);
+    for (let i = 0; i < 60 && ups() === had; i++) await sleep(500); // until the connection is made anew
+    await until(s => s.phase === "on", 30); before = log().length;
+  };
+  const places = { text: "wikipedia.org 216.239.35.8" }, app = { rules: [{ kind: "app", name: "curl.exe" }] };
+  const page = () => curl("-o", "NUL", "-w", "%{http_code} %{remote_ip} %{time_total}", "https://www.wikipedia.org/");
+  const ended = r => { const [code, ip, secs] = r.split(" "); return code === "000" && !!ip && secs < 5 && !log().slice(before).includes(ip); };
+  await rule(places, "block"); got = page();
+  check("a blocked site ends at once and does not get through", ended(got), got);
+  got = clock("216.239.35.8");
+  check("nor does UDP to a blocked address", /^none/.test(got) && !log().slice(before).includes("216.239.35.8"), got);
+  await rule(places, ""); await rule(app, "block"); got = page();
+  check("a blocked app ends at once as well", ended(got), got);
+  await rule(app, ""); got = page();
+  check("without the rules the site opens again", got.startsWith("200"), got);
+  got = clock("216.239.35.12", "[void]$u.Send($q,48,'216.239.35.12',443);");
+  check("QUIC is refused in the tunnel, other UDP from the same port is not", /^answer/.test(got) && log().slice(before).includes("216.239.35.12:123") && !log().slice(before).includes("216.239.35.12:443"), got);
   await press("#tophone"); await sleep(600); await shot("3-phone");
   const [hidden, drawn, net, cfg] = await js("[document.querySelector('#phone').hidden, !!document.querySelector('#qr svg'), document.querySelector('#phonename').textContent, document.querySelector('#phonecfg').textContent]");
   check("the code for a phone names the network and the config", !hidden && drawn && net === s?.network?.name && s.configs.some(c => c.name === cfg), `${net}, ${cfg}`);

@@ -97,7 +97,7 @@ A raised `helperVersion` makes the app ask for the Mac's password once: the owne
 - `curl https://www.cloudflare.com/cdn-cgi/trace` shows the server's country, and
   `dscacheutil -q host -a name www.youtube.com` a real address.
 - On, with rules: `curl -s https://www.cloudflare.com/cdn-cgi/trace | grep ip=` shows the operator's address once the program `curl`
-  skips the tunnel, and once Terminal does instead; it gets nothing while `curl` is blocked. With Safari set to skip the tunnel that
+  skips the tunnel, and once Terminal does instead; blocked, `curl` ends at once with nothing. With Safari set to skip the tunnel that
   page shows the operator's address in Safari and the server's in Chrome: Safari leaves the network to a program of the system.
   A site that skips the tunnel, `cloudflare.com`, does it in every app. With "Everything else skips the tunnel" on and `gstatic.com`
   set to skip it too, Rah stays connected and still finds out when the config dies.
@@ -111,8 +111,8 @@ A raised `helperVersion` makes the app ask for the Mac's password once: the owne
 
 ## 6. Windows
 Push. `.github/workflows/windows.yml` builds the installer on a real Windows machine, installs it, and
-`build/test/drive.mjs` works its window: helper, connect, names, UDP, a second person signed in, search, ping, a search over
-some configs, DNS, crash, resume, browsers only, another program in the helper's place, an update, uninstall.
+`build/test/drive.mjs` works its window: helper, connect, names, UDP, a second person signed in, search, what is blocked, ping, a
+search over some configs, DNS, crash, resume, browsers only, another program in the helper's place, an update, uninstall.
 ```bash
 gh run watch -R behkha/rah --exit-status $(gh run list -R behkha/rah -L1 --json databaseId -q '.[0].databaseId')
 gh run download -R behkha/rah -n report -D /tmp/rah-report

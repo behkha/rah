@@ -226,13 +226,16 @@ func StartLive(s Spec) (*Live, error) {
 		strategy = "IPOnDemand"
 	}
 
+	// delay: without it the core holds what is blocked open for 30 to 90 seconds. And no condition: with one, even one that always
+	// fits, it would first look up the name of a blocked site.
+	block := obj{"tag": "block", "protocol": "freedom", "settings": obj{"firewall": []obj{{"action": "block", "delay": 0, "logLevel": "none"}}}}
 	direct := obj{"tag": "direct", "protocol": "freedom"}
 	if s.Iface != "" {
 		direct["streamSettings"] = obj{"sockopt": obj{"interface": s.Iface}}
 	}
 	inst, err := startCore(obj{
 		"log": obj{"loglevel": "none"}, "inbounds": inbounds,
-		"outbounds": []obj{{"tag": "block", "protocol": "blackhole"}, r.outbound("proxy", s.Iface), direct, {"tag": "dns", "protocol": "dns"}},
+		"outbounds": []obj{block, r.outbound("proxy", s.Iface), direct, {"tag": "dns", "protocol": "dns"}},
 		"routing":   obj{"domainStrategy": strategy, "rules": rules},
 		"dns":       obj{"tag": "names", "servers": servers, "queryStrategy": "UseIPv4"},
 	}, &r, apps)
