@@ -100,3 +100,16 @@ jobs:
             sleep 1
           done
           sudo launchctl print system/app.rah.helper; exit 1
+      - name: Open an update that is here
+        run: |
+          D=$(mktemp -d) && mkdir -p "$D/update/99.0.0" && cp dist/Rah.dmg "$D/update/99.0.0/"
+          HASH=$(shasum -a 256 dist/Rah.dmg | cut -d' ' -f1)
+          echo "{\"looked\":\"$(date -u +%FT%TZ)\",\"release\":{\"version\":\"99.0.0\",\"size\":$(stat -f%z dist/Rah.dmg),\"hash\":\"$HASH\"}}" > "$D/state.json"
+          RAH_DATA="$D" dist/Rah.app/Contents/MacOS/Rah serve > /tmp/serve.log 2>&1 &
+          for i in $(seq 1 30); do curl -s http://127.0.0.1:8872/api/state | grep -q '"state":"ready"' && break; sleep 1; done
+          curl -s -H 'X-Rah: 1' -d '{}' http://127.0.0.1:8872/api/install
+          for i in $(seq 1 60); do
+            [ -d /Volumes/Rah/Rah.app ] && [ -L /Volumes/Rah/Applications ] && { echo "the disk image is open"; exit 0; }
+            sleep 1
+          done
+          cat /tmp/serve.log "$D/rah.log"; ls /Volumes; exit 1

@@ -10,6 +10,7 @@
 <header class="bar">
   <button class="ib back" id="back" aria-label="Back" hidden><svg class="ic"><use href="#back-i"/></svg></button>
   <span class="cap" id="cap">Rah</span>
+  <button class="sbtn pill" id="toupdate" hidden></button>
   <button class="ib gear" id="gear" aria-label="Settings"><svg class="ic"><use href="#gear-i"/></svg></button>
   <button class="ib win" id="min" aria-label="Minimise"><svg class="ic"><use href="#min-i"/></svg></button>
   <button class="ib win" id="close" aria-label="Close"><svg class="ic"><use href="#off-i"/></svg></button>
@@ -72,6 +73,16 @@
 <main id="settings" class="page sub" hidden>
   <div class="head"><h2>Settings</h2></div>
   <div class="scroll" id="sets"></div>
+</main>
+
+<main id="update" class="page sub" hidden>
+  <div class="head"><h2 id="uphead"></h2></div>
+  <p class="said" id="upfrom"></p>
+  <div class="scroll" id="upnotes"></div>
+  <div class="prog one" id="upbar" hidden><i></i></div>
+  <p class="said" id="upsaid" role="status"></p>
+  <button class="cbtn wide" id="upgo"></button>
+  <button class="tbtn" id="upweb">Open the page on GitHub</button>
 </main>
 
 <main id="dns" class="page sub" hidden>

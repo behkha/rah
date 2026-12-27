@@ -28,8 +28,8 @@ func (a *App) Ping(keys []string) (err error) {
 	var list []*Config
 	a.set(func() {
 		switch {
-		case a.root == nil || !a.known || !a.haveLine || a.reach != ReachWorld:
-			err = errors.New("there is no internet at the moment")
+		case !a.online():
+			err = errOffline
 		case a.find != nil:
 			err = errors.New("a search is running and would be disturbed")
 		}

@@ -43,6 +43,9 @@ type data struct {
 	Chosen     map[string][]string `json:"chosen,omitempty"` // which configs searches look at, see Choose
 	Networks   map[string]*Network `json:"networks"`
 	LastKey    string              `json:"lastKey,omitempty"`
+	Release    *Release            `json:"release,omitempty"`  // a newer version of the app that is out
+	Looked     time.Time           `json:"looked"`             // when it last knew which version is the newest
+	NoLook     bool                `json:"noLook,omitempty"`   // it does not look for one by itself
 	Resolved   map[string]string   `json:"resolved,omitempty"` // server name -> last address that worked
 	Browsers   bool                `json:"browsersOnly,omitempty"`
 	IranDirect bool                `json:"iranDirect"`

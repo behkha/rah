@@ -40,12 +40,23 @@ type View struct {
 	Networks []NetView  `json:"networks"`
 	Subs     []SubView  `json:"subs"`
 	Takes    [2]float64 `json:"takes"`           // seconds a search takes: at least, and more for each config
+	Update   *UpdView   `json:"update"`          // a newer version of the app
+	Look     bool       `json:"look"`            // it looks for one by itself
 	Other    string     `json:"other,omitempty"` // another VPN that is on
 }
 
 type SubView struct {
 	Key  string `json:"key"` // its address
 	Name string `json:"name"`
+}
+
+type UpdView struct {
+	Version string `json:"version"`
+	Notes   string `json:"notes"`
+	State   string `json:"state"` // out, loading, ready
+	Size    int64  `json:"size"`
+	Got     int64  `json:"got"`
+	Trouble string `json:"trouble,omitempty"`
 }
 
 type NetView struct {
@@ -101,7 +112,16 @@ func (a *App) State() View {
 			Kind: a.line.Kind, Known: known && len(n.Picks) > 0}
 	}
 	a.store.read(func(d *data) {
-		v.Whole, v.Iran, v.Move, v.DNS = !d.Browsers, d.IranDirect, !d.Stay, d.DNS
+		v.Whole, v.Iran, v.Move, v.DNS, v.Look = !d.Browsers, d.IranDirect, !d.Stay, d.DNS, !d.NoLook
+		if r := d.Release; r != nil && newer(r.Version, Version) {
+			state := "out"
+			if a.update.ready {
+				state = "ready"
+			} else if a.update.end != nil {
+				state = "loading"
+			}
+			v.Update = &UpdView{r.Version, r.Notes, state, r.Size, a.update.got.Load(), a.update.trouble}
+		}
 		names := map[string]int{}
 		for _, u := range d.Subs {
 			name := d.subName(u)
@@ -227,13 +247,13 @@ func (a *App) Do(ctx context.Context, q Ask) (r Answer) {
 	}
 	a.mu.Unlock()
 	switch {
-	case q.Do == "whole" || q.Do == "iran" || q.Do == "move":
+	case q.Do == "whole" || q.Do == "iran" || q.Do == "move" || q.Do == "updates":
 		about = map[bool]string{true: " on", false: " off"}[q.On]
 	case len(q.Keys) > 0:
 		about = fmt.Sprintf(" with %d configs", len(q.Keys))
 	}
 	switch q.Do {
-	case "whole", "iran", "move", "find", "stopfind", "all", "ping", "endping", "add", "remove", "use", "best", "dns", "forget":
+	case "whole", "iran", "move", "find", "stopfind", "all", "ping", "endping", "add", "remove", "use", "best", "dns", "forget", "updates", "look", "fetch", "stopfetch":
 		note("asked for %s%s", q.Do, about)
 	}
 	switch q.Do {
@@ -340,6 +360,19 @@ func (a *App) Do(ctx context.Context, q Ask) (r Answer) {
 		a.reload(ctx)
 	case "phone":
 		return a.forPhone(ctx, q.Key)
+	case "updates":
+		a.store.change(func(d *data) { d.NoLook, d.Looked = !q.On, time.Time{} }) // switched on again it asks at once
+		if a.set(func() { a.update.asked = time.Time{} }); !q.On {
+			a.keepRelease(nil)
+		}
+	case "look":
+		if err := a.Look(ctx); err != nil {
+			return fail(err)
+		}
+	case "fetch":
+		a.Fetch()
+	case "stopfetch":
+		a.StopFetch()
 	default:
 		return fail(errors.New("unknown command"))
 	}
@@ -568,23 +601,9 @@ func (a *App) fetchSub(ctx context.Context, u string) (out []string, name string
 	if p.Scheme != "https" {
 		return nil, "", errors.New("only https:// addresses are safe for this")
 	}
-	a.mu.Lock()
-	on, plain, port := a.phase == On, a.plain, a.port
-	a.mu.Unlock()
-	var c *http.Client
-	switch {
-	case on:
-		c = throughPort(port, 20*time.Second)
-	case plain != nil:
-		c = httpClient(plain.Dial, true, 20*time.Second)
-	default:
-		return nil, "", errors.New("there is no internet yet")
-	}
-	c.CheckRedirect = func(r *http.Request, via []*http.Request) error {
-		if r.URL.Scheme != "https" || len(via) > 5 {
-			return errors.New("the address leads away from https")
-		}
-		return nil
+	c, err := a.web(20 * time.Second)
+	if err != nil {
+		return nil, "", err
 	}
 	req, err := http.NewRequestWithContext(ctx, "GET", u, nil)
 	if err != nil {
@@ -612,6 +631,29 @@ func (a *App) fetchSub(ctx context.Context, u string) (out []string, name string
 		out = append(out, l.Raw)
 	}
 	return out, title(res.Header.Get("Profile-Title"), text), nil
+}
+
+// web is a client for sites outside: through the running connection when there is one, else past the filter on the line.
+func (a *App) web(limit time.Duration) (*http.Client, error) {
+	a.mu.Lock()
+	on, plain, port := a.phase == On, a.plain, a.port
+	a.mu.Unlock()
+	var c *http.Client
+	switch {
+	case on:
+		c = throughPort(port, limit)
+	case plain != nil:
+		c = httpClient(plain.Dial, true, limit)
+	default:
+		return nil, errors.New("there is no internet yet")
+	}
+	c.CheckRedirect = func(r *http.Request, via []*http.Request) error {
+		if r.URL.Scheme != "https" || len(via) > 5 {
+			return errors.New("the address leads away from https")
+		}
+		return nil
+	}
+	return c, nil
 }
 
 // refreshSubs reloads the subscriptions once a day, and those that never loaded every quarter of an hour. One whose name was

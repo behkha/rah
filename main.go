@@ -120,7 +120,7 @@ func pages(a *engine.App, extra func(cmd string, on bool, text string) error, lo
 			Login   bool `json:"login"`
 		}{a.State(), runtime.GOOS == "windows", login()})
 	})
-	for _, name := range []string{"window", "copy", "login"} {
+	for _, name := range []string{"window", "copy", "login", "install", "releases"} {
 		m.HandleFunc("POST /api/"+name, func(w http.ResponseWriter, r *http.Request) {
 			var q struct {
 				Text string `json:"text"`
@@ -182,6 +182,15 @@ func window(hidden bool) error {
 					return err
 				}
 				atLogin.Store(on)
+			case "install":
+				if err := a.Install(); err != nil {
+					return err
+				}
+				if runtime.GOOS == "darwin" { // a running app cannot be replaced; on Windows the installer ends it
+					time.AfterFunc(time.Second, app.Quit)
+				}
+			case "releases":
+				return app.Browser.OpenURL(engine.Releases)
 			}
 			return nil
 		}, atLogin.Load)},
@@ -222,6 +231,7 @@ func window(hidden bool) error {
 		}
 	})
 	menu.AddSeparator()
+	fresh := menu.Add("").OnClick(func(*application.Context) { show() })
 	menu.Add("Open Rah").OnClick(func(*application.Context) { show() })
 	menu.Add("Quit").OnClick(func(*application.Context) { app.Quit() })
 	tray.SetMenu(menu)
@@ -248,6 +258,9 @@ func window(hidden bool) error {
 		}
 		status.SetLabel(text)
 		toggle.SetLabel(map[bool]string{true: "Disconnect", false: "Connect"}[v.Want])
+		if fresh.SetHidden(v.Update == nil); v.Update != nil {
+			fresh.SetLabel("Update to " + v.Update.Version)
+		}
 		menu.Update()
 		tray.SetTooltip("Rah: " + strings.ToLower(text[:1]) + text[1:])
 	}
@@ -271,6 +284,9 @@ func window(hidden bool) error {
 			key := fmt.Sprint(v.Phase, v.Want)
 			if v.Network != nil {
 				key += v.Network.Name
+			}
+			if v.Update != nil {
+				key += " " + v.Update.Version
 			}
 			if key != last {
 				last = key
@@ -312,7 +328,12 @@ func serve() error {
 	}
 	addr := "127.0.0.1:" + port
 	fmt.Println("http://" + addr)
-	h := pages(a, func(string, bool, string) error { return nil }, func() bool { return false })
+	h := pages(a, func(cmd string, _ bool, _ string) error {
+		if cmd == "install" {
+			return a.Install()
+		}
+		return nil
+	}, func() bool { return false })
 	return http.ListenAndServe(addr, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Host != addr && r.Host != "localhost:"+port { // a web page elsewhere that points its own name here
 			http.Error(w, "no", http.StatusForbidden)

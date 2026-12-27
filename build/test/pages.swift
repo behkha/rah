@@ -30,6 +30,7 @@ let steps: [(String, String?)] = [
   (press("#find"), "choose"), (press("#back"), nil),
   (press("#gear"), "settings"),
   ("[...document.querySelectorAll('#sets .blk')].pop().querySelector('.row').click()", "network"), (press("#back"), nil),
+  ("document.querySelector('#toupdate').click()", "update"), (press("#back"), nil),
   (row("DNS"), nil), ("document.querySelectorAll('#dnslist .pick')[5].click()", nil),
   ("document.querySelector('#dnsown').value = '1.2.3'; " + press("#dnssave"), "dns"),
 ]

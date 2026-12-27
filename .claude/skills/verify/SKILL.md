@@ -13,9 +13,9 @@ Pick the checks the change can break, cheapest first. A pass holds only for the 
 |---|---|
 | anything | 1 |
 | `measure.go`, `search.go`, `setup.go`, `outbound.go`, `link.go`, `scan.go` | 2 |
-| `app.go`, `keep.go`, `find.go`, `ping.go`, `config.go`, `api.go`, `store.go`, `log.go` | 3 |
+| `app.go`, `keep.go`, `find.go`, `ping.go`, `update.go`, `config.go`, `api.go`, `store.go`, `log.go` | 3 |
 | `ui/` | 4 |
-| `live.go`, `udp.go`, `names*`, `helper*`, `sysproxy*`, `line*`, `main.go`, `build/` | 5 on the Mac, 6 on Windows |
+| `live.go`, `udp.go`, `names*`, `helper*`, `sysproxy*`, `line*`, `update_*`, `main.go`, `build/` | 5 on the Mac, 6 on Windows |
 
 Before you start
 - The installed `/Applications/Rah.app` carries the owner's internet and usually this conversation as well. Never kill it.
@@ -62,6 +62,11 @@ go build -o /tmp/rah-dev . && mkdir -p /tmp/rah-data && RAH_DATA=/tmp/rah-data /
 - Look at the list and at "Find the best" with one source of configs and with several, with a dozen and with more than fifty:
   what is sorted into groups, and which of them are open, depends on it.
 
+### An update
+Without a version that is out: stop the app under test, put a `Rah.dmg` into `update/99.0.0/` of its data folder and into its
+`state.json` `"release": {"version": "99.0.0", "notes": "- **New:** …", "size": …, "hash": "<its SHA-256>"}`. It is offered at the
+next start. Without the file there is something to download, which fails: GitHub has no such version.
+
 ### The logo
 `go run ./cmd/icons` writes every icon file, on any system. Then `go run github.com/tc-hib/go-winres@latest make --arch amd64`,
 or the Windows program keeps the old one. Look at 16 pixels, on light and on dark.
@@ -83,7 +88,8 @@ The owner's internet drops for a few seconds, so say so first.
 /Applications/Rah.app/Contents/MacOS/Rah --quit; sleep 3; ditto dist/Rah.app /Applications/Rah.app && open /Applications/Rah.app
 ```
 A raised `helperVersion` makes the app ask for the Mac's password once: the owner types it.
-- The `mac` job of the workflow installs the helper from a copy marked as downloaded. It does not connect.
+- The `mac` job of the workflow installs the helper from a copy marked as downloaded and has the app open an update that is
+  here. It does not connect.
 - On: `python3 build/test/ports.py`. From a port that another program just used a lookup must get its answer, and other UDP
   must go the way it goes from a fresh one.
 - On: a page opens in Chrome or the browser pane. curl is no proof: some lines let its greeting through and drop Chrome's.
@@ -95,7 +101,7 @@ A raised `helperVersion` makes the app ask for the Mac's password once: the owne
 ## 6. Windows
 Push. `.github/workflows/windows.yml` builds the installer on a real Windows machine, installs it, and
 `build/test/drive.mjs` works its window: helper, connect, names, UDP, a second person signed in, search, ping, a search over
-some configs, DNS, crash, resume, browsers only, another program in the helper's place, uninstall.
+some configs, DNS, crash, resume, browsers only, another program in the helper's place, an update, uninstall.
 ```bash
 gh run watch -R behkha/rah --exit-status $(gh run list -R behkha/rah -L1 --json databaseId -q '.[0].databaseId')
 gh run download -R behkha/rah -n report -D /tmp/rah-report
@@ -112,6 +118,9 @@ gh run download -R behkha/rah -n Rah-Windows -D /tmp/rah-windows
 gh release create vX.Y.Z -R behkha/rah --target $(git rev-parse HEAD) dist/Rah.dmg /tmp/rah-windows/Rah-Setup.exe
 ```
 4. Download both from the links in the README, without signing in, and compare their checksums.
+5. The app finds the release by itself: the tag must be `vX.Y.Z`, the release the latest one and no pre-release, and the two files
+   must have exactly these names. It shows the text of the release up to the paragraph that begins with "Install". Open an older
+   copy, Settings, Check now, and take the update the way everybody does.
 
 Not covered anywhere: a real change of operator, sleep and wake, IPv6-only networks, Windows 11 itself (the test machine is
 Windows Server). Say "not verified" for those unless the owner tried them.

@@ -1,7 +1,7 @@
 // Drives the installed app through its own window, over the browser debugging port, and checks what the computer does.
 import { execFileSync, spawnSync } from "node:child_process";
-import { randomBytes } from "node:crypto";
-import { readFileSync, writeFileSync, existsSync, rmSync } from "node:fs";
+import { createHash, randomBytes } from "node:crypto";
+import { readFileSync, writeFileSync, existsSync, mkdirSync, rmSync } from "node:fs";
 const dir = process.argv[2], out = [];
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 const ps = c => { const r = spawnSync("powershell", ["-NoProfile", "-Command", c], { encoding: "utf8" }); return (r.stdout + r.stderr).trim(); };
@@ -201,6 +201,9 @@ try {
   check("and the whole computer again once the helper is back", !!s, s ? "" : back);
   await press("#main"); await until(s => s.phase === "off", 30);
 
+  const newest = await js(`fetch("/api/do",{method:"POST",headers:{"X-Rah":"1","Content-Type":"application/json"},body:JSON.stringify({do:"look"})}).then(r=>r.json())`);
+  check("GitHub says which version is the newest", newest && !newest.error, newest?.error ?? (await state())?.update?.version ?? "this one");
+
   await shot("6-end");
   const told = rahlog();
   writeFileSync(`${dir}/rah.log`, told);
@@ -209,7 +212,25 @@ try {
   check("no lookup came in from the address of other traffic", told && !told.includes("LOOKUPS CAN GET LOST"));
   const open = told.replace(/edge [\d.]+/g, "").match(/(?<![\d.])(?!10\.|127\.|192\.168\.|169\.254\.|172\.(?:1[6-9]|2\d|3[01])\.|1\.1\.1\.1|8\.8\.8\.8|0\.0\.0\.0)\d+\.\d+\.\d+\.\d+/g);
   check("and holds no link, no ID and nobody's address", told && !/:\/\/|[0-9a-f]{8}-[0-9a-f]{4}-/.test(told) && !open, open);
-  ps("Get-Process Rah | Where-Object SessionId -ne 0 | Stop-Process -Force");
+  ps("Get-Process Rah | Where-Object SessionId -ne 0 | Stop-Process -Force"); await sleep(1500);
+
+  // An update, without a version that is out: this run's own installer lies where the download of one would. A file that is missing
+  // in the installed app shows that the installer ran.
+  const data = `${process.env.APPDATA}/Rah`, there = `${data}/update/99.0.0/Rah-Setup.exe`, sign = "C:/Program Files/Rah/wintun-license.txt", setup = readFileSync(`${dir}/Rah-Setup.exe`);
+  const kept = JSON.parse(readFileSync(`${data}/state.json`, "utf8")), mine = () => ps("(Get-Process Rah -ErrorAction SilentlyContinue | Where-Object SessionId -ne 0).Id");
+  mkdirSync(`${data}/update/99.0.0`, { recursive: true }); writeFileSync(there, setup); rmSync(sign);
+  writeFileSync(`${data}/state.json`, JSON.stringify({ ...kept, looked: new Date().toISOString(), release: { version: "99.0.0", notes: "- **New:** all of it.", size: setup.length, hash: createHash("sha256").update(setup).digest("hex") } }));
+  start(); await sleep(2000); await attach();
+  s = await until(s => s.update?.state === "ready", 20);
+  await press("#toupdate"); await sleep(500); await shot("7-update");
+  check("an update that is here is offered", !!s && await js("document.querySelector('#upgo').textContent") === "Install", s?.update?.version);
+  const old = mine();
+  await press("#upgo"); // from here on the window can be gone at any moment
+  for (let i = 0; i < 90 && !existsSync(sign); i++) await sleep(1000);
+  await sleep(6000); screen("7-installer");
+  check("the installer has ended the app and put a new one there", existsSync(sign) && old && mine() !== old, `app ${old}, now ${mine() || "none"}, ${ps("Get-Process Rah-Setup -ErrorAction SilentlyContinue | ForEach-Object { $_.ProcessName + ' ' + $_.MainWindowTitle }")}`);
+  check("and the helper is back", /Running/.test(ps("(Get-Service RahHelper).Status")));
+  ps("Stop-Process -Name Rah-Setup -Force -ErrorAction SilentlyContinue; Get-Process Rah -ErrorAction SilentlyContinue | Where-Object SessionId -ne 0 | Stop-Process -Force");
 } catch (e) { check("the test itself ran to the end", false, e.stack); }
 
 ps("net user rah-second /delete"); for (const f of [".ps1", ".txt"]) rmSync(them + f, { force: true });

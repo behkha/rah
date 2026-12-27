@@ -71,11 +71,15 @@ Closing the window leaves the connection on. Rah stays in the menu bar on a Mac 
 - Rah asks Cloudflare for your public address to see which operator you are on, and public DNS servers for names. Speed is
   measured through your configs, with test files from CacheFly, Google, kernel.org and Mozilla and uploads to Cloudflare.
   While it is connected it opens an empty page at Google every 15 seconds, and once a minute one at Google or Cloudflare,
-  to see that the connection works. A ping opens that page at Google through each config.
+  to see that the connection works. A ping opens that page at Google through each config. Once a day it asks GitHub for the
+  newest version of itself, through your config while it is connected.
 - If the connection drops or a site stays dead, `rah.log` in the folder of your links (see [Remove it](#remove-it)) says what
   happened. It holds no links, keys, server addresses or visited sites, so you can send it to whoever helps you.
 - A config link works like a password. Never post one, not even in an issue here.
-- An update is a new download, installed over the old one. Your configs stay.
+- When a newer version is out, **Update** appears at the top. It shows what is new and downloads it when you say so, goes on
+  where a download broke off, compares the file with the fingerprint GitHub has for it and hands it to the system: on Windows
+  the installer opens, on a Mac you drag Rah to Applications as the first time. Your configs stay. You can turn the looking off
+  in the settings.
 
 ## Remove it
 
@@ -94,6 +98,7 @@ to the Trash. Your links stay in `~/Library/Application Support/Rah` until you d
   - `link.go`, `setup.go`, `outbound.go`: what a link says, which settings to try on it, what the core gets.
   - `measure.go`, `search.go`, `find.go`: one trial, a whole search, searches beside a running connection and what they look at.
   - `ping.go`: whether configs answer, and how long the way is.
+  - `update*.go`: a newer version of the app, from the question to the installer.
   - `app.go`, `keep.go`, `live.go`: following the network, holding the connection to what the person wants, the tunnel.
   - `names*.go`, `sysproxy_*.go`, `store.go`, `api.go`: DNS, browsers only, saved results, what the window asks for.
   - `log.go`: what goes into the log, and what is taken out of it first.

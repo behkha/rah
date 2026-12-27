@@ -2,6 +2,7 @@ package engine
 
 import (
 	"context"
+	"errors"
 	"path/filepath"
 	"runtime"
 	"sync"
@@ -74,6 +75,7 @@ type App struct {
 	offer    *offer
 	rechecks time.Time
 	subsTry  time.Time
+	update   *update
 }
 
 // NewApp opens the store in dir. Nothing on the computer is touched before Run.
@@ -83,7 +85,7 @@ func NewApp(dir string) (*App, error) {
 		return nil, err
 	}
 	journal.path = filepath.Join(dir, "rah.log")
-	a := &App{store: s, phase: Off, pings: map[string]pong{}, wake: make(chan struct{}, 1), peek: make(chan struct{}, 1), gone: make(chan struct{})}
+	a := &App{store: s, phase: Off, pings: map[string]pong{}, update: &update{}, wake: make(chan struct{}, 1), peek: make(chan struct{}, 1), gone: make(chan struct{})}
 	a.configs = gather(context.Background(), s.configs(), nil, s.resolved())
 	return a, nil
 }
@@ -118,6 +120,7 @@ func (a *App) Run(ctx context.Context, resume bool) {
 		}
 		a.phase = a.rest()
 	})
+	go a.findUpdate()
 	go a.keep(ctx)
 	a.watchLine(ctx)
 }
@@ -164,6 +167,11 @@ func (a *App) nudge() {
 	ring(a.wake)
 }
 
+var errOffline = errors.New("there is no internet at the moment")
+
+// online says whether the computer's own line reaches the world. Call with mu held.
+func (a *App) online() bool { return a.root != nil && a.known && a.haveLine && a.reach == ReachWorld }
+
 // rest is the phase to show while there is no connection. Call with mu held.
 func (a *App) rest() string {
 	switch {
@@ -192,6 +200,7 @@ func (a *App) watchLine(ctx context.Context) {
 				a.set(func() { a.other = o })
 			}
 			a.refreshSubs()
+			a.watchUpdates()
 		}
 		line, err := CurrentLine()
 		a.mu.Lock()

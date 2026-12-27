@@ -95,6 +95,7 @@ function home() {
   $("fewer").hidden = !long; $("checked").hidden = long;
   const share = part < S.configs.length ? `${part} of ${S.configs.length}` : "";
   text("checked", S.checked ? `Checked ${when(S.checked)}${share && `, ${share}`}` : share && `${share} configs chosen`);
+  $("toupdate").hidden = !S.update; text("toupdate", S.update?.state === "loading" ? `${part100(S.update)}%` : "Update");
   text("find", S.find ? "Stop looking" : S.checked ? "Find again" : "Find the best");
   $("find").hidden = S.phase !== "on" && S.phase !== "off";
 }
@@ -289,7 +290,36 @@ async function phone(key, name) {
 }
 $("copy").onclick = async () => { await call("/api/copy", { text: phoneLink }); text("copy", "Copied"); setTimeout(() => text("copy", "Copy link"), 2000); };
 
+// ---- a newer version of the app ----
+const part100 = u => u.size ? Math.floor(u.got / u.size * 100) : 0, mb = n => (n / 1e6).toFixed(n < 9.95e6 ? 1 : 0);
+let handing = ""; // what became of the last try to install it
+function update() {
+  const u = S.update, went = u?.got > 0 && u.state === "out"; // a part is here
+  text("uphead", u ? `Rah ${u.version}` : `Rah ${S.version}`); text("upfrom", u ? `You have ${S.version}. Your configs and settings stay.` : "This is the newest version.");
+  if ($("upnotes").dataset.of !== (u?.notes ?? "")) { $("upnotes").dataset.of = u?.notes ?? ""; $("upnotes").replaceChildren(...markdown(u?.notes ?? "")); }
+  $("upbar").hidden = !u || u.state !== "loading" && !went; $("upbar").firstChild.style.setProperty("--w", `${u ? part100(u) : 0}%`);
+  const last = S.windows ? "Rah closes, and its installer opens it again." : "Rah closes, and a window opens. Drag Rah to Applications in it, as the first time, and open it again.";
+  const words = !u ? "" : handing || u.trouble || (u.state === "ready" ? last : u.size ? (u.got ? `${mb(u.got)} of ${mb(u.size)} MB` : `${mb(u.size)} MB`) : "");
+  text("upsaid", words); $("upsaid").classList.toggle("er", !!u && !!(handing || u.trouble));
+  $("upgo").hidden = !u; text("upgo", !u ? "" : { loading: "Stop", ready: "Install" }[u.state] ?? (u.trouble ? "Try again" : went ? "Go on" : "Download"));
+}
+$("toupdate").onclick = () => go("update");
+$("upweb").onclick = () => call("/api/releases", {});
+$("upgo").onclick = async () => {
+  handing = "";
+  if (S.update.state !== "ready") return act(S.update.state === "loading" ? "stopfetch" : "fetch");
+  $("upgo").disabled = true;
+  try { const r = await call("/api/install", {}); handing = r.error ? `${r.error[0].toUpperCase()}${r.error.slice(1)}.` : ""; } catch { } // it may be closed before it can answer
+  $("upgo").disabled = false; await refresh(); draw();
+};
+// What the notes of a version are written with: points, bold words, code and links, of which only the words stay.
+function markdown(t) {
+  const words = s => s.split(/(\*\*.+?\*\*|`[^`]+`|\[[^\]]+\]\([^)]+\))/).map(x => x.startsWith("**") && x.length > 4 ? el("strong", "", ...words(x.slice(2, -2))) : x.startsWith("`") && x.length > 2 ? el("code", "", x.slice(1, -1)) : x.replace(/^\[([^\]]+)\]\([^)]+\)$/, "$1"));
+  return t.split(/\n{2,}/).filter(b => b.trim()).map(b => /^[-*] /.test(b) ? el("ul", "", ...b.split(/\n(?=[-*] )/).map(p => el("li", "", ...words(p.slice(2))))) : el("p", "", ...words(b.replace(/^#+ /, ""))));
+}
+
 // ---- settings ----
+let looked = ""; // what came of looking for a newer version just now
 function settings() {
   const block = (title, ...rows) => el("section", "", el("h3", "", title), el("div", "blk", ...rows));
   const toggle = (words, on, run) => { const l = el("label", "row"), i = el("input", "tgl"); i.type = "checkbox"; i.checked = on; i.onchange = () => run(i.checked); l.style.color = "inherit"; l.append(el("span", "", words), i); return l; };
@@ -309,7 +339,12 @@ function settings() {
     const n = S.configs.filter(c => c.sub === s.key).length;
     return el("div", "row", el("span", "", s.name), el("span", "v", n === 1 ? "1 config" : n ? `${n} configs` : "Not loaded yet", button("sbtn", "Remove", () => act("removesub", { key: s.key }))));
   })));
-  out.push(el("span", "ver", `Rah ${S.version}`));
+  const now = el("div", "row", el("span", "", `Rah ${S.version}`)), check = button("sbtn", "Check now", async () => {
+    looked = "Asking…"; draw();
+    const r = await act("look"); looked = r.error ?? "Up to date"; await refresh(); draw();
+  });
+  check.disabled = looked === "Asking…"; now.append(el("span", "v", looked, check));
+  out.push(block("Updates", toggle("Look for new versions", S.look, on => act("updates", { on })), S.update ? link(`Rah ${S.update.version}`, { out: "Get it", loading: `${part100(S.update)}%`, ready: "Ready" }[S.update.state], () => go("update")) : now));
   keep($("sets"), () => $("sets").replaceChildren(...out));
 }
 // ---- DNS ----
@@ -352,7 +387,8 @@ function go(to, clean) {
   if (to === "home") back = [];
   page = to;
   for (const m of document.querySelectorAll("main")) m.hidden = m.id !== to;
-  $("back").hidden = to === "home"; $("gear").hidden = to !== "home";
+  $("back").hidden = to === "home"; $("gear").hidden = to !== "home"; if (to !== "home") $("toupdate").hidden = true;
+  if (to === "settings") looked = ""; if (to === "update") handing = "";
   document.body.classList.toggle("sub-open", to !== "home");
   if (to === "add") { check(); $("links").focus(); }
   draw();
@@ -364,7 +400,7 @@ addEventListener("keydown", e => { if (e.key === "Escape" && page !== "home") go
 $("min").onclick = () => call("/api/window", { text: "min" });
 $("close").onclick = () => call("/api/window", { text: "close" });
 
-function draw() { if (S) ({ home, configs, choose, settings, dns }[page] ?? (() => { }))(); }
+function draw() { if (S) ({ home, configs, choose, settings, dns, update }[page] ?? (() => { }))(); }
 let last = "", busy = false;
 async function refresh() {
   if (busy || document.hidden && S) return;
