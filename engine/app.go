@@ -297,7 +297,7 @@ func (a *App) lookAt(ctx context.Context, line Line) {
 	if news {
 		note("line: %s, %d name servers of its own, looked at in %.1f s", whose(id, reach), len(own), took.Seconds())
 		if reach == ReachWorld {
-			a.reload(ctx)
+			a.reload(ctx, true)
 		}
 		a.nudge()
 	}
@@ -313,13 +313,14 @@ func whose(id Identity, reach Reach) string {
 	return id.Name + " (" + id.Key + ")"
 }
 
-// reload groups the stored links into configs, looking up server names on the current line.
-func (a *App) reload(ctx context.Context) {
+// reload groups the stored links into configs, looking up server names on the current line. Without lookUp the addresses known
+// from before have to do, and the list is right at once.
+func (a *App) reload(ctx context.Context, lookUp bool) {
 	a.load.Lock()
 	defer a.load.Unlock()
 	a.mu.Lock()
 	var plain dialFunc
-	if a.plain != nil && a.known && a.reach == ReachWorld {
+	if lookUp && a.plain != nil && a.known && a.reach == ReachWorld {
 		plain = a.plain.Dial
 	}
 	a.mu.Unlock()

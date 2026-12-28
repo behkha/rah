@@ -48,8 +48,9 @@ type View struct {
 }
 
 type SubView struct {
-	Key  string `json:"key"` // its address
-	Name string `json:"name"`
+	Key   string `json:"key"` // its address
+	Name  string `json:"name"`
+	Links int    `json:"links"` // how many it has brought, those that are also elsewhere included
 }
 
 type UpdView struct {
@@ -134,7 +135,7 @@ func (a *App) State() View {
 			if names[name]++; names[name] > 1 { // two accounts at one provider
 				name += " " + strconv.Itoa(names[name])
 			}
-			v.Subs = append(v.Subs, SubView{u, name})
+			v.Subs = append(v.Subs, SubView{u, name, len(d.SubLinks[u])})
 		}
 		for _, x := range d.Networks {
 			nv := NetView{Key: x.Key, Name: x.Name, Color: x.Color, Place: x.Place, Known: len(x.Picks) > 0, Here: x.Key == a.id.Key}
@@ -262,7 +263,7 @@ func (a *App) Do(ctx context.Context, q Ask) (r Answer) {
 		about = fmt.Sprintf(" with %d configs", len(q.Keys))
 	}
 	switch q.Do {
-	case "whole", "iran", "rest", "move", "find", "stopfind", "all", "ping", "endping", "add", "remove", "use", "best", "dns", "forget", "updates", "look", "fetch", "stopfetch":
+	case "whole", "iran", "rest", "move", "find", "stopfind", "all", "ping", "endping", "add", "remove", "removesub", "use", "best", "dns", "forget", "updates", "look", "fetch", "stopfetch":
 		note("asked for %s%s", q.Do, about)
 	}
 	switch q.Do {
@@ -369,16 +370,7 @@ func (a *App) Do(ctx context.Context, q Ask) (r Answer) {
 		})
 		a.set(func() { a.now = a.standing() })
 	case "removesub":
-		a.store.change(func(d *data) {
-			for _, l := range d.SubLinks[q.Key] {
-				d.Hidden = slices.DeleteFunc(d.Hidden, func(h string) bool { return h == l })
-			}
-			d.Subs = slices.DeleteFunc(d.Subs, func(s string) bool { return s == q.Key })
-			delete(d.SubLinks, q.Key)
-			delete(d.SubNames, q.Key)
-			delete(d.Chosen, q.Key)
-		})
-		a.reload(ctx)
+		a.removeSub(q.Key)
 	case "phone":
 		return a.forPhone(ctx, q.Key)
 	case "updates":
@@ -500,7 +492,7 @@ func (a *App) add(ctx context.Context, text string) (r Answer) {
 		r.Count += len(got)
 		a.store.change(func(d *data) { d.SubLinks[u], d.SubNames[u] = got, name })
 	}
-	a.reload(ctx)
+	a.reload(ctx, true)
 	return
 }
 
@@ -548,6 +540,42 @@ func (a *App) remove(gone func(*Config) bool) {
 				}
 			}
 		}
+	})
+	a.dropped(keys)
+}
+
+// removeSub takes out a subscription, and with it the configs that come from nowhere else.
+func (a *App) removeSub(key string) {
+	keys := map[string]bool{}
+	a.mu.Lock()
+	for _, c := range a.configs {
+		keys[c.Key] = true
+	}
+	a.mu.Unlock()
+	a.store.change(func(d *data) {
+		for _, l := range d.SubLinks[key] {
+			d.Hidden = slices.DeleteFunc(d.Hidden, func(h string) bool { return h == l })
+		}
+		d.Subs = slices.DeleteFunc(d.Subs, func(s string) bool { return s == key })
+		delete(d.SubLinks, key)
+		delete(d.SubNames, key)
+		delete(d.Chosen, key)
+	})
+	a.dropped(keys)
+}
+
+// dropped renews the list after the person took something out of it and lets go of the configs in keys that are not there
+// any more: the networks forget them, and a connection through one, or on its way to one, goes on with what is left.
+func (a *App) dropped(keys map[string]bool) {
+	a.reload(context.Background(), false)
+	a.mu.Lock()
+	for _, c := range a.configs {
+		delete(keys, c.Key)
+	}
+	n, _ := a.store.network(a.id.Key)
+	renew := a.want && len(keys) > 0 && (a.phase == Connecting || a.now != nil && keys[a.now.Config] || keys[n.Pinned])
+	a.mu.Unlock()
+	a.store.change(func(d *data) {
 		for _, n := range d.Networks {
 			n.Picks = slices.DeleteFunc(n.Picks, func(p Pick) bool { return keys[p.Config] })
 			if keys[n.Pinned] {
@@ -555,7 +583,9 @@ func (a *App) remove(gone func(*Config) bool) {
 			}
 		}
 	})
-	a.reload(context.Background())
+	if renew {
+		a.remake(func() {})
+	}
 }
 
 // elsewhere lists the configs that are known to work on any network but this one.
@@ -713,7 +743,7 @@ func (a *App) refreshSubs() {
 		if some { // one that is gone for good must not have the others loaded again and again
 			a.store.change(func(d *data) { d.SubsAt = time.Now() })
 		}
-		a.reload(a.root)
+		a.reload(a.root, true)
 	}()
 }
 

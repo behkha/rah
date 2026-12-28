@@ -217,6 +217,7 @@ func (a *App) runSearch(ctx context.Context, f *finding, s *search, n Network) {
 		})
 		return
 	}
+	picks = slices.DeleteFunc(picks, func(p Pick) bool { return a.has(p.Config) == nil }) // removed meanwhile
 	note("search: done in %.0f s, %d routes work, %d configs silent", time.Since(t0).Seconds(), len(picks), len(dead))
 	for i, p := range picks[:min(3, len(picks))] {
 		note("search: no. %d is %s, page %.2f s, down %.0f, up %.0f Mbit/s, %d of %d pages missing", i+1, a.words(p), p.M.Open, p.M.Down, p.M.Up, p.M.Fails, p.M.Tries)
@@ -287,14 +288,16 @@ func (a *App) firstFromSearch(ctx context.Context) (Pick, bool) {
 		if !f.over() {
 			select {
 			case <-f.got:
-				return f.first, true
 			case <-f.done:
 			case <-ctx.Done():
 				return Pick{}, false
 			}
 			select { // both may have happened at once
 			case <-f.got:
-				return f.first, true
+				if a.has(f.first.Config) != nil {
+					return f.first, true
+				}
+				f.end() // removed since then, and it names no other
 			default:
 			}
 			if !f.over() {
