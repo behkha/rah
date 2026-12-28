@@ -26,6 +26,8 @@ let steps: [(String, String?)] = [
   ("", "home"),
   (press("#tophone"), "phone"), (press("#back"), nil),
   (press("#toconfigs"), nil), ("document.querySelectorAll('#list .cf')[1]?.click()", "configs"),
+  (press("#alltabs"), "tabs"), ("document.querySelectorAll('.tab')[2]?.click()", nil),
+  ("[...document.querySelectorAll('#list > .acts:first-child .sbtn')].find(b => b.textContent === 'Remove')?.click()", "remove"), // it only asks
   (press("#toadd"), "add"), (press("#back"), nil), (press("#back"), nil),
   (press("#find"), "choose"), (press("#back"), nil),
   (press("#gear"), "settings"),

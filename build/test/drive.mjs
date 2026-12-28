@@ -167,10 +167,29 @@ try {
   got = await second();
   check("a second person is not told what became of it", noLines(got), got);
 
+  // Many subscriptions, to see their tabs. Their servers do not exist.
+  const file = `${process.env.APPDATA}/Rah/state.json`, d = JSON.parse(readFileSync(file, "utf8")), subs = ["Aria Net", "Friends", "Sina VIP", "Nika Cloud, family plan until March", "سرور خانه", "Backup list", "Parsa 30 GB", "Free this week"];
+  d.subs = subs.map((n, i) => `https://192.0.2.7/${i}#${encodeURIComponent(n)}`); d.subNames = Object.fromEntries(d.subs.map((u, i) => [u, subs[i]])); d.subsAt = new Date().toISOString();
+  d.subLinks = Object.fromEntries(d.subs.map((u, i) => [u, Array.from({ length: i + 2 }, (_, k) => `vless://11111111-1111-4111-8111-1111111111${i}${k}@192.0.2.${10 * i + k + 10}:443?type=tcp&security=none#Germany%20${k + 1}`)]));
+  writeFileSync(file, JSON.stringify(d));
+
   start(); await sleep(2000);
   check("starts again", await attach());
   s = await until(s => s.phase === "on", 90);
   check("and is connected again without being asked", !!s);
+  const tabs = () => js("[...document.querySelectorAll('.tab .n')].map(t => t.textContent)"), last = () => js("[...document.querySelectorAll('#list > .acts:first-child .sbtn')].at(-1)?.textContent");
+  await press("#toconfigs"); await sleep(600); await shot("6-tabs"); got = await tabs();
+  check("a tab for each subscription, the one with the config in use open", got.length === 10 && await js("document.querySelector('.tab[aria-selected=true] .n').textContent") === "Added by hand", got.join("; "));
+  await press("#alltabs"); await sleep(400); await shot("6-tabs-all");
+  check("the arrow shows them all with their full names", await js("[...document.querySelectorAll('.tab')].every(t => { const a = t.getBoundingClientRect(), b = t.parentElement.getBoundingClientRect(), n = t.querySelector('.n'); return a.left >= b.left && a.right <= b.right && n.scrollWidth <= n.clientWidth; })"));
+  await press(".tab:nth-child(5)"); await sleep(400); got = await last(); await press("#list > .acts:first-child .sbtn:last-child"); await sleep(300); await shot("6-remove");
+  check("removing a subscription asks once more", got === "Remove" && await last() === "Remove 4 configs?", `${got}, ${await last()}`);
+  await press("#list > .acts:first-child .sbtn:last-child"); await sleep(1200); got = await tabs(); s = await state();
+  check("and takes out its tab and its configs", got.length === 9 && !got.includes("Sina VIP") && s.subs.length === 7 && s.phase === "on", got.join("; "));
+  for (const u of s.subs) await js(`fetch("/api/do",{method:"POST",headers:{"X-Rah":"1","Content-Type":"application/json"},body:JSON.stringify(${JSON.stringify({ do: "removesub", key: u.key })})}).then(r=>r.json())`);
+  await sleep(1200); s = await state();
+  check("without any the list has no tabs, and nothing else is lost", s.configs.length === 4 && s.phase === "on" && await js("document.querySelector('#tabbar').hidden"), `${s.configs.length} configs, ${s.phase}`);
+  await press("#back"); await sleep(300);
   check("and its log has what the helper wrote about the crash", rahlog().includes("the app went away, tunnel taken down"));
   await js(`fetch("/api/do",{method:"POST",headers:{"X-Rah":"1","Content-Type":"application/json"},body:JSON.stringify({do:"whole",on:false})}).then(r=>r.json())`);
   await sleep(2500); s = await until(s => s.phase === "on", 60);

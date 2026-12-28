@@ -60,7 +60,8 @@ go build -o /tmp/rah-dev . && mkdir -p /tmp/rah-data && RAH_DATA=/tmp/rah-data /
   things out differently: 26 px of a page were once off the window there and nowhere else.
 - For full pages copy the owner's `state.json` into that folder and delete it afterwards: it holds the links.
 - Look at the list and at "Find the best" with one source of configs and with several, with a dozen and with more than fifty:
-  what is sorted into groups, and which of them are open, depends on it.
+  which tabs and groups there are, and which of them are open, depends on it. With ten subscriptions, too, one of them with a
+  long name and one that has not loaded: the open tab is always in view, and the arrow shows all.
 
 ### An update
 Without a version that is out: stop the app under test, put a `Rah.dmg` into `update/99.0.0/` of its data folder and into its
@@ -115,7 +116,7 @@ A raised `helperVersion` makes the app ask for the Mac's password once: the owne
 ## 6. Windows
 Push. `.github/workflows/windows.yml` builds the installer on a real Windows machine, installs it, and
 `build/test/drive.mjs` works its window: helper, connect, names, UDP, a second person signed in, search, what is blocked, ping, a
-search over some configs, DNS, crash, resume, browsers only, another program in the helper's place, an update, uninstall.
+search over some configs, DNS, crash, resume, many subscriptions, browsers only, another program in the helper's place, an update, uninstall.
 ```bash
 gh run watch -R behkha/rah --exit-status $(gh run list -R behkha/rah -L1 --json databaseId -q '.[0].databaseId')
 gh run download -R behkha/rah -n report -D /tmp/rah-report

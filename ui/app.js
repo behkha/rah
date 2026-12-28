@@ -112,32 +112,33 @@ $("find").onclick = () => S.find ? act("stopfind") : toChoose();
 $("fewer").onclick = () => toChoose();
 $("noteoff").onclick = () => act("dismiss");
 $("noteact").onclick = e => { const d = e.currentTarget.dataset.do; d === "add" ? go("add") : d === "whole" ? act("whole", { on: true }) : act(d, { key: S.note?.key ?? "" }); };
-$("toconfigs").onclick = () => go("configs");
+$("toconfigs").onclick = () => { tab = shown = ""; go("configs"); };
 $("tophone").onclick = () => phone(S.now.config, S.now.name);
 
 // ---- groups: the same configs, sorted by where they came from, where they lead or what they are ----
 const ways = { sub: "By subscription", land: "By country", kind: "By type", none: "In one list" }, few = 12;
-let way = null, folds = new Map();
+let way = null, folds = new Map(), tab = "", tabbed = "", shown = "", sure = ""; // the tab picked, how the tabs look, the one last moved into view, the subscription "Remove" asks about
 try { way = localStorage.getItem("way"); } catch { }
-function fits() { // what suits the list as long as nobody has picked
-  if (new Set(S.configs.map(c => c.sub ?? "")).size > 1) return "sub";
+function sorted() { // what suits the list as long as nobody has picked. A single subscription is worth a tab, but not a tick
+  if (ways[way]) return way;
+  if (page === "choose" ? new Set(S.configs.map(c => c.sub ?? "")).size > 1 : S.subs.length) return "sub";
   return S.configs.length <= few ? "none" : S.configs.filter(c => c.land).length * 2 > S.configs.length ? "land" : "kind";
 }
 function groups() {
-  const w = ways[way] ? way : fits(), all = new Map(w === "sub" ? [["", "Added by hand"], ...S.subs.map(s => [s.key, s.name])].map(([k, name]) => [k, { name, list: [] }]) : []);
+  const w = sorted(), all = new Map(w === "sub" ? [["", "Added by hand"], ...S.subs.map(s => [s.key, s.name])].map(([k, name]) => [k, { name, list: [] }]) : []);
   for (const c of S.configs) {
     const k = c[w] ?? "";
     if (!all.has(k)) all.set(k, { name: k || "No country named", list: [] });
     all.get(k).list.push(c);
   }
-  const out = [...all].map(([k, g]) => ({ key: `${w} ${k}`, ...g })).filter(g => g.list.length);
+  const out = [...all].map(([k, g]) => ({ key: `${w} ${k}`, sub: w === "sub" ? k : "", ...g })).filter(g => g.list.length || g.sub && page !== "choose");
   return w === "sub" ? out : out.sort((a, b) => a.key.endsWith(" ") - b.key.endsWith(" ") || a.name.localeCompare(b.name));
 }
 for (const s of document.querySelectorAll(".by select")) {
   s.append(...Object.entries(ways).map(([k, words]) => { const o = el("option", "", words); o.value = k; return o; }));
-  s.onchange = () => { way = s.value; try { localStorage.setItem("way", way); } catch { } draw(); };
+  s.onchange = () => { way = s.value; tab = ""; unfold(false); try { localStorage.setItem("way", way); } catch { } draw(); };
 }
-const showWay = () => { for (const s of document.querySelectorAll(".by select")) s.value = ways[way] ? way : fits(); };
+const showWay = () => { for (const s of document.querySelectorAll(".by select")) s.value = sorted(); };
 const isOpen = (key, open) => folds.get(key) ?? open;
 // Folds a group up or down. The head of a long one stays in sight.
 function fold(box, key, open) {
@@ -157,7 +158,8 @@ function tally(list) { // for the head of a group that is folded up
 
 // ---- configs ----
 function configs() {
-  const sets = groups(), box = $("list"), all = S.configs, canPing = !S.find && online();
+  const box = $("list"), all = S.configs, canPing = !S.find && online();
+  if (!all.length && !S.subs.length) return go("home"); // the last one was removed
   const states = { waiting: "Waiting", trying: "Trying", passed: "Gets through", racing: "Racing", silent: "No answer", done: "Too slow" };
   const line = c => {
     const b = button("cf" + (c.current ? " cur" : ""), "", () => { opened = opened === c.key ? "" : c.key; draw(); }), out = [b];
@@ -185,25 +187,75 @@ function configs() {
     if (open) { out.push(...silent.flatMap(line)); if (!S.find && dead.length) out.push(el("div", "acts", button("sbtn", dead.length === silent.length ? `Remove these ${dead.length}` : `Remove the ${dead.length} that work nowhere`, () => { folds.set(key, false); act("remove", { keys: keys(dead) }); }))); }
     return out;
   };
-  const group = g => {
-    const cur = g.list.some(c => c.current), open = isOpen(g.key, all.length <= few || cur);
-    const b = button("grp", "", () => fold(box, g.key, open));
-    b.setAttribute("aria-expanded", open);
-    b.append(el("span", "n", g.name), el("span", "q", g.list.length), ...(open ? [el("span", "v")] : [...(cur ? [el("span", "here")] : []), tally(g.list)]), icon("chev"));
-    if (!open) return section(g.key, b);
-    const acts = [canPing && button("sbtn", "Ping these", () => act("ping", { keys: keys(g.list) })), !S.find && online() && button("sbtn", "Find the best of these", () => act("find", { keys: keys(g.list) }))].filter(Boolean);
-    return section(g.key, b, ...(acts.length ? [el("div", "acts", ...acts)] : []), ...rows(g.list, `silent ${g.key}`));
-  };
-  keep(box, () => box.replaceChildren(...(sets.length > 1 ? sets.map(group) : rows(all, "silent"))));
+  const [list, open] = tabs(), n = open.list.length, sub = S.subs.find(s => s.key === open.sub), acts = [];
+  drawTabs(list, open);
+  if (list.length > 1 && open !== list[0] || sub) {
+    if (n > 1 && !S.find && online()) acts.push(button("sbtn", "Find the best of these", () => act("find", { keys: keys(open.list) })));
+    if (sub) acts.push(button("sbtn" + (sure === sub.key ? " er sure" : ""), sure !== sub.key ? "Remove" : n === 1 ? "Remove 1 config?" : n ? `Remove ${n} configs?` : "Remove it?", e => removeSub(open, list, e)));
+  }
+  keep(box, () => box.replaceChildren(...(acts.length ? [el("div", "acts", ...acts)] : []), ...(n ? rows(open.list, `silent ${open.key}`) : [el("p", "how", sub?.links ? "No configs of its own" : "Not loaded yet")])));
   const busy = all.some(c => c.pinging);
   $("configs").classList.toggle("pinged", busy || all.some(c => c.ping));
-  $("ping").hidden = !canPing || !all.length; text("ping", busy ? "Stop ping" : "Ping"); $("ping").dataset.do = busy ? "endping" : "ping";
+  $("ping").hidden = !canPing || !n; text("ping", busy ? "Stop ping" : "Ping"); $("ping").dataset.do = busy ? "endping" : "ping";
   $("cols").hidden = !all.length; showWay();
   $("cols").className = `cols ${!box.querySelector(".cf") ? "alone" : !box.querySelector(".cf:not(.bare)") ? "pings" : ""}`;
   const pinned = S.configs.find(c => c.pinned), r = el("div", "row", el("span", "", pinned ? `Always ${pinned.name}` : "Best on this network"));
   r.append(el("span", "v", S.find ? (S.phase === "connecting" ? "" : button("sbtn", "Stop looking", () => act("stopfind"))) : pinned ? button("sbtn", "Use the best one", () => act("best")) : button("sbtn", S.checked ? "Find again" : "Find the best", toChoose)));
-  keep($("pick"), () => $("pick").replaceChildren(r));
+  keep($("pick"), () => $("pick").replaceChildren(r)); $("pick").hidden = !all.length;
 }
+// The groups as tabs, after one with all configs. Until one is picked, the tab with the config in use is open.
+function tabs() {
+  const sets = groups(), all = { key: "all", name: "All", list: S.configs }, list = sets.length > 1 ? [all, ...sets] : sets[0]?.sub ? sets : [];
+  return [list, list.find(t => t.key === tab) ?? list.find(t => t !== all && t.list.some(c => c.current)) ?? list[0] ?? all];
+}
+function drawTabs(list, open) {
+  const box = $("tabs"), here = t => t.key !== "all" && t.list.some(c => c.current), dead = t => t.list.length > 0 && t.list.every(c => !answers(c) && (c.state === "silent" || c.ping));
+  const looks = JSON.stringify([open.key, ...list.map(t => [t.key, t.name, t.list.length, here(t), dead(t)])]);
+  $("tabbar").hidden = !list.length;
+  $("list").role = list.length ? "tabpanel" : null; $("list").ariaLabel = list.length ? open.name : null;
+  if (tabbed !== looks) { // else they stay as they are, so that no click falls between two drawings
+    const x = box.scrollLeft, held = box.contains(document.activeElement);
+    tabbed = looks;
+    box.replaceChildren(...list.map(t => {
+      const b = button("sbtn tab" + (dead(t) ? " dead" : ""), "", () => pick(t.key));
+      b.role = "tab"; b.ariaSelected = String(t === open); b.tabIndex = t === open ? 0 : -1; b.title = t.name; b.dataset.key = t.key;
+      b.append(...(here(t) ? [el("span", "here")] : []), el("span", "n", t.name), el("span", "q", t.list.length || ""));
+      return b;
+    }));
+    box.scrollLeft = x;
+    if (held) box.querySelector("[aria-selected=true]")?.focus({ preventScroll: true });
+  }
+  edges();
+  if (list.length && shown !== open.key) {
+    const b = box.querySelector("[aria-selected=true]");
+    box.scrollTo({ left: b.offsetLeft - (box.clientWidth - b.offsetWidth) / 2, behavior: shown && !matchMedia("(prefers-reduced-motion: reduce)").matches ? "smooth" : "auto" });
+    shown = open.key; edges();
+  }
+}
+function edges() { // the row fades where it goes on, and what does not fit is behind the arrow
+  const box = $("tabs"), bar = $("tabbar"), open = bar.classList.contains("open");
+  $("alltabs").hidden = !open && box.scrollWidth <= bar.clientWidth + 20;
+  box.classList.toggle("l", !open && box.scrollLeft > 1); box.classList.toggle("r", !open && box.scrollLeft < box.scrollWidth - box.clientWidth - 1);
+}
+function unfold(open) { $("tabbar").classList.toggle("open", open); $("alltabs").setAttribute("aria-expanded", open); if (!open) shown = ""; }
+function pick(key) { tab = key; if ($("tabbar").classList.contains("open")) unfold(false); $("list").scrollTop = 0; draw(); }
+// The address of a subscription is gone with it, so the button asks once more. Anything else takes the question back.
+function removeSub(t, list, e) {
+  if (sure !== t.sub) { sure = t.sub; return draw(); }
+  if (e.detail > 1) return; // the second half of a double click
+  const i = list.indexOf(t);
+  sure = ""; pick((list[i + 1] ?? list[i - 1])?.key ?? ""); act("removesub", { key: t.sub });
+}
+addEventListener("click", e => { if (sure && !e.target.closest?.(".sure")) { sure = ""; setTimeout(draw); } }, true);
+$("tabs").onscroll = edges;
+$("tabs").addEventListener("wheel", e => { if (!e.deltaX && !$("tabbar").classList.contains("open")) { e.preventDefault(); $("tabs").scrollLeft += e.deltaY; } }, { passive: false });
+$("tabs").onkeydown = e => {
+  const all = [...$("tabs").children], i = all.indexOf(document.activeElement), to = { ArrowRight: i + 1, ArrowLeft: i - 1, Home: 0, End: all.length - 1 }[e.key];
+  if (to === undefined || i < 0) return;
+  const b = all[(to + all.length) % all.length];
+  e.preventDefault(); b.focus({ preventScroll: true }); pick(b.dataset.key);
+};
+$("alltabs").onclick = () => { unfold(!$("tabbar").classList.contains("open")); draw(); };
 // Redrawing must not lose the scroll position or the keyboard's place.
 function keep(box, draw) {
   const y = box.scrollTop, all = () => [...box.querySelectorAll("button, input")], i = all().indexOf(document.activeElement);
@@ -212,7 +264,7 @@ function keep(box, draw) {
   if (i >= 0) all()[Math.min(i, all().length - 1)]?.focus({ preventScroll: true });
 }
 $("toadd").onclick = () => go("add");
-$("ping").onclick = e => act(e.currentTarget.dataset.do);
+$("ping").onclick = e => { const [, open] = tabs(); act(e.currentTarget.dataset.do, open.key === "all" ? {} : { keys: keys(open.list) }); };
 
 // ---- choosing what a search looks at ----
 let ticks = new Set();
@@ -329,6 +381,7 @@ function settings() {
     toggle("Cover the whole computer", S.whole, on => act("whole", { on })),
     toggle("Iranian sites skip the tunnel", S.iran, on => act("iran", { on })),
     link("Apps and sites", S.rules.length === 1 ? "1 rule" : S.rules.length ? `${S.rules.length} rules` : "No rules", () => go("rules")),
+    ...(S.subs.length ? [link("Subscriptions", S.subs.length, () => { way = "sub"; tab = shown = ""; go("configs"); })] : []),
     ...(S.whole ? [link("DNS", dnsName(S.dns), () => { dnsPick = ownText(S.dns) ? "own" : S.dns; $("dnsown").value = ownText(S.dns); said(""); go("dns"); })] : []),
     toggle("Move to a better config by itself", S.move, on => act("move", { on })),
     toggle("Open when the computer starts", S.login, on => call("/api/login", { on }).then(refresh)))];
@@ -336,10 +389,6 @@ function settings() {
     const b = button("row", "", () => { netKey = n.key; $("nname").value = n.name; $("nplace").value = n.place; swatches(n.color); go("net"); }), s = el("span", "sw");
     s.style.setProperty("--c", n.color); b.append(s, el("span", "", n.place ? `${n.name}, ${n.place}` : n.name));
     const v = el("span", "v", n.here ? "Here now" : n.best ?? ""); v.append(icon("chev")); b.append(v); return b;
-  })));
-  if (S.subs.length) out.push(block("Subscriptions", ...S.subs.map(s => {
-    const n = S.configs.filter(c => c.sub === s.key).length;
-    return el("div", "row", el("span", "", s.name), el("span", "v", n === 1 ? "1 config" : n ? `${n} configs` : "Not loaded yet", button("sbtn", "Remove", () => act("removesub", { key: s.key }))));
   })));
   const now = el("div", "row", el("span", "", `Rah ${S.version}`)), check = button("sbtn", "Check now", async () => {
     looked = "Asking…"; draw();
@@ -460,7 +509,11 @@ function go(to, clean) {
 function goBack() { const to = back.pop() ?? "home"; page = ""; go(to); back.pop(); }
 $("back").onclick = goBack;
 $("gear").onclick = () => go("settings");
-addEventListener("keydown", e => { if (e.key === "Escape" && page !== "home") goBack(); });
+addEventListener("keydown", e => {
+  if (sure && e.repeat) e.preventDefault(); // a key held down asks, but does not answer
+  if (e.key !== "Escape") return;
+  if (sure) { sure = ""; draw(); } else if (page !== "home") goBack();
+});
 $("min").onclick = () => call("/api/window", { text: "min" });
 $("close").onclick = () => call("/api/window", { text: "close" });
 

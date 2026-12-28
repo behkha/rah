@@ -87,6 +87,17 @@ label, .lab { color: var(--k2); }
 .pinged .cols, .pinged .cf { grid-template-columns: 1fr 32px 32px 40px 50px; }
 .cols { color: var(--k2); font-size: 12px; margin-bottom: -8px; } .cols span { text-align: end; }
 #configs:not(.pinged) .ping { display: none; } .alone > span, .pings > span:not(.ping) { visibility: hidden; } /* no rows, or none with speeds */
+.tabbar { display: flex; align-items: flex-start; gap: 8px; flex: none; margin: -2px -4px -2px 0; }
+.tabs { position: relative; display: flex; gap: 6px; flex: 1; margin-inline-start: -20px; padding: 4px 4px 4px 20px; overflow: auto hidden; }
+:not(.open) > .tabs { scrollbar-width: none; } :not(.open) > .tabs::-webkit-scrollbar { display: none; }
+.tabs.r { mask-image: linear-gradient(to left, transparent, #000 32px); } .tabs.l { mask-image: linear-gradient(to right, transparent, #000 44px); }
+.tabs.l.r { mask-image: linear-gradient(to right, transparent, #000 44px, #000 calc(100% - 32px), transparent); }
+.open > .tabs { flex-wrap: wrap; overflow: hidden auto; max-height: 46vh; } .open .tab { max-width: 100%; }
+.tab { display: flex; align-items: center; gap: 6px; max-width: 176px; }
+.tab .n { overflow: hidden; text-overflow: ellipsis; } .tab .q { font-weight: 400; } .tab .q, .tab.dead .n { color: var(--k2); }
+.tab .here { width: 8px; height: 8px; border-radius: 50%; background: var(--c); flex: none; }
+.tab[aria-selected=true] { background: var(--cm); } .tab[aria-selected=true] .n { color: var(--ocm); } .tab[aria-selected=true] .q { color: color-mix(in oklab, var(--ocm) 72%, var(--cm)); }
+#alltabs { margin-block: 4px; } #alltabs .ic { rotate: 90deg; transition: rotate .16s; } #alltabs[aria-expanded=true] .ic { rotate: -90deg; }
 .by { display: flex; align-items: center; color: var(--k2); font-size: 12px; position: relative; justify-self: start; }
 .by select { appearance: none; -webkit-appearance: none; field-sizing: content; border: 0; margin: 0; padding: 4px 16px 4px 0; background: none; font: inherit; color: inherit; }
 .by option { color: var(--k); background: var(--b); }
@@ -97,7 +108,6 @@ label, .lab { color: var(--k2); }
 .grp:hover { background: var(--i); }
 .grp .n { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .grp .q { color: var(--k2); white-space: nowrap; } .grp .v { font-size: 13px; }
-.grp .here { width: 8px; height: 8px; border-radius: 50%; background: var(--c); flex: none; }
 .grp .ic, .more .ic { transition: rotate .16s; } [aria-expanded=true] > .ic:last-child { rotate: 90deg; }
 .cf { width: 100%; min-height: 44px; padding: 0 8px; border-radius: var(--rs); font-size: 14px; }
 .cf:hover { background: var(--i); }
@@ -153,4 +163,4 @@ body.sub-open #min { margin-inline-start: auto; }
 .windows .big { font-weight: 400; } .windows .facts dd { font-weight: 400; }
 .windows .bar .back { width: 36px; margin-inline-start: -8px; }
 @media (prefers-reduced-motion: reduce) { * , *::before, *::after { transition: none !important; } }
-@media (forced-colors: active) { .cbtn, .sbtn, .field, .tgl { border: 1px solid ButtonText; } }
+@media (forced-colors: active) { .cbtn, .sbtn, .field, .tgl { border: 1px solid ButtonText; } .tab[aria-selected=true] { outline: 2px solid Highlight; } }
