@@ -565,7 +565,8 @@ func (a *App) removeSub(key string) {
 }
 
 // dropped renews the list after the person took something out of it and lets go of the configs in keys that are not there
-// any more: the networks forget them, and a connection through one, or on its way to one, goes on with what is left.
+// any more: the networks forget them, and a connection through one, or on its way to one, goes on with what is left. So does
+// a search the connection waits for. Any other ends when it has nothing left to look at.
 func (a *App) dropped(keys map[string]bool) {
 	a.reload(context.Background(), false)
 	a.mu.Lock()
@@ -574,6 +575,17 @@ func (a *App) dropped(keys map[string]bool) {
 	}
 	n, _ := a.store.network(a.id.Key)
 	renew := a.want && len(keys) > 0 && (a.phase == Connecting || a.now != nil && keys[a.now.Config] || keys[n.Pinned])
+	lost := 0
+	if a.find != nil {
+		for _, c := range a.find.looks {
+			if keys[c.Key] {
+				lost++
+			}
+		}
+		if lost < len(a.find.looks) && a.phase != Connecting {
+			lost = 0
+		}
+	}
 	a.mu.Unlock()
 	a.store.change(func(d *data) {
 		for _, n := range d.Networks {
@@ -583,6 +595,9 @@ func (a *App) dropped(keys map[string]bool) {
 			}
 		}
 	})
+	if lost > 0 {
+		a.StopFind()
+	}
 	if renew {
 		a.remake(func() {})
 	}

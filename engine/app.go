@@ -37,10 +37,11 @@ type App struct {
 	store   *Store
 	Changed func() // called after every change; must not block
 
-	wake chan struct{} // tells keep to look again
-	peek chan struct{} // tells watchLine to look now
-	gone chan struct{} // closed when keep has taken everything down
-	load sync.Mutex    // one reading of the configs at a time
+	wake  chan struct{}       // tells keep to look again
+	peek  chan struct{}       // tells watchLine to look now
+	gone  chan struct{}       // closed when keep has taken everything down
+	load  sync.Mutex          // one reading of the configs at a time
+	names map[string][]string // what the last lookup said about their servers, held by load
 
 	mu      sync.Mutex
 	root    context.Context
@@ -86,7 +87,7 @@ func NewApp(dir string) (*App, error) {
 	}
 	journal.path = filepath.Join(dir, "rah.log")
 	a := &App{store: s, phase: Off, pings: map[string]pong{}, update: &update{}, wake: make(chan struct{}, 1), peek: make(chan struct{}, 1), gone: make(chan struct{})}
-	a.configs = gather(context.Background(), s.configs(), nil, s.resolved())
+	a.configs = gather(s.configs(), nil, s.resolved())
 	return a, nil
 }
 
@@ -313,8 +314,8 @@ func whose(id Identity, reach Reach) string {
 	return id.Name + " (" + id.Key + ")"
 }
 
-// reload groups the stored links into configs, looking up server names on the current line. Without lookUp the addresses known
-// from before have to do, and the list is right at once.
+// reload groups the stored links into configs, looking up server names on the current line. Without lookUp the answers from
+// before count, and the list is right at once.
 func (a *App) reload(ctx context.Context, lookUp bool) {
 	a.load.Lock()
 	defer a.load.Unlock()
@@ -324,7 +325,11 @@ func (a *App) reload(ctx context.Context, lookUp bool) {
 		plain = a.plain.Dial
 	}
 	a.mu.Unlock()
-	configs := gather(ctx, a.store.configs(), plain, a.store.resolved())
+	links := a.store.configs()
+	if plain != nil {
+		a.names = serverNames(ctx, links, plain)
+	}
+	configs := gather(links, a.names, a.store.resolved())
 	a.store.change(func(d *data) {
 		for _, c := range configs {
 			if !c.Front && !isIP(c.Link.Address) && len(c.Addrs) > 0 {

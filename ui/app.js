@@ -112,14 +112,15 @@ $("find").onclick = () => S.find ? act("stopfind") : toChoose();
 $("fewer").onclick = () => toChoose();
 $("noteoff").onclick = () => act("dismiss");
 $("noteact").onclick = e => { const d = e.currentTarget.dataset.do; d === "add" ? go("add") : d === "whole" ? act("whole", { on: true }) : act(d, { key: S.note?.key ?? "" }); };
-$("toconfigs").onclick = () => { tab = shown = ""; go("configs"); };
+$("toconfigs").onclick = () => { bySub = false; tab = shown = ""; go("configs"); };
 $("tophone").onclick = () => phone(S.now.config, S.now.name);
 
 // ---- groups: the same configs, sorted by where they came from, where they lead or what they are ----
 const ways = { sub: "By subscription", land: "By country", kind: "By type", none: "In one list" }, few = 12;
-let way = null, folds = new Map(), tab = "", tabbed = "", shown = "", sure = ""; // the tab picked, how the tabs look, the one last moved into view, the subscription "Remove" asks about
+let way = null, bySub = false, folds = new Map(), tab = "", tabbed = "", shown = "", sure = ""; // the tab picked, how the tabs look, which was last moved into view, the subscription "Remove" asks about
 try { way = localStorage.getItem("way"); } catch { }
 function sorted() { // what suits the list as long as nobody has picked. A single subscription is worth a tab, but not a tick
+  if (bySub && page === "configs") return "sub"; // the way there was "Subscriptions" in the settings
   if (ways[way]) return way;
   if (page === "choose" ? new Set(S.configs.map(c => c.sub ?? "")).size > 1 : S.subs.length) return "sub";
   return S.configs.length <= few ? "none" : S.configs.filter(c => c.land).length * 2 > S.configs.length ? "land" : "kind";
@@ -136,7 +137,7 @@ function groups() {
 }
 for (const s of document.querySelectorAll(".by select")) {
   s.append(...Object.entries(ways).map(([k, words]) => { const o = el("option", "", words); o.value = k; return o; }));
-  s.onchange = () => { way = s.value; tab = ""; unfold(false); try { localStorage.setItem("way", way); } catch { } draw(); };
+  s.onchange = () => { way = s.value; bySub = false; tab = ""; unfold(false); try { localStorage.setItem("way", way); } catch { } draw(); };
 }
 const showWay = () => { for (const s of document.querySelectorAll(".by select")) s.value = sorted(); };
 const isOpen = (key, open) => folds.get(key) ?? open;
@@ -190,7 +191,7 @@ function configs() {
   const [list, open] = tabs(), n = open.list.length, sub = S.subs.find(s => s.key === open.sub), acts = [];
   drawTabs(list, open);
   if (list.length > 1 && open !== list[0] || sub) {
-    if (n > 1 && !S.find && online()) acts.push(button("sbtn", "Find the best of these", () => act("find", { keys: keys(open.list) })));
+    if (n > 1) { const b = button("sbtn", "Find the best of these", () => act("find", { keys: keys(open.list) })); b.disabled = !!S.find || !online(); acts.push(b); } // it stays, so that "Remove" does not change its place
     if (sub) acts.push(button("sbtn" + (sure === sub.key ? " er sure" : ""), sure !== sub.key ? "Remove" : n === 1 ? "Remove 1 config?" : n ? `Remove ${n} configs?` : "Remove it?", e => removeSub(open, list, e)));
   }
   keep(box, () => box.replaceChildren(...(acts.length ? [el("div", "acts", ...acts)] : []), ...(n ? rows(open.list, `silent ${open.key}`) : [el("p", "how", sub?.links ? "No configs of its own" : "Not loaded yet")])));
@@ -210,7 +211,7 @@ function tabs() {
 }
 function drawTabs(list, open) {
   const box = $("tabs"), here = t => t.key !== "all" && t.list.some(c => c.current), dead = t => t.list.length > 0 && t.list.every(c => !answers(c) && (c.state === "silent" || c.ping));
-  const looks = JSON.stringify([open.key, ...list.map(t => [t.key, t.name, t.list.length, here(t), dead(t)])]);
+  const looks = JSON.stringify([open.key, ...list.map(t => [t.key, t.name, t.list.length, here(t), dead(t)])]), place = JSON.stringify([open.key, ...list.map(t => t.key)]);
   $("tabbar").hidden = !list.length;
   $("list").role = list.length ? "tabpanel" : null; $("list").ariaLabel = list.length ? open.name : null;
   if (tabbed !== looks) { // else they stay as they are, so that no click falls between two drawings
@@ -226,10 +227,10 @@ function drawTabs(list, open) {
     if (held) box.querySelector("[aria-selected=true]")?.focus({ preventScroll: true });
   }
   edges();
-  if (list.length && shown !== open.key) {
+  if (list.length && shown !== place) {
     const b = box.querySelector("[aria-selected=true]");
     box.scrollTo({ left: b.offsetLeft - (box.clientWidth - b.offsetWidth) / 2, behavior: shown && !matchMedia("(prefers-reduced-motion: reduce)").matches ? "smooth" : "auto" });
-    shown = open.key; edges();
+    shown = place; edges();
   }
 }
 function edges() { // the row fades where it goes on, and what does not fit is behind the arrow
@@ -245,6 +246,7 @@ function removeSub(t, list, e) {
   if (e.detail > 1) return; // the second half of a double click
   const i = list.indexOf(t);
   sure = ""; pick((list[i + 1] ?? list[i - 1])?.key ?? ""); act("removesub", { key: t.sub });
+  $("tabs").querySelector("[aria-selected=true]")?.focus({ preventScroll: true }); // not on the next tab's "Remove"
 }
 addEventListener("click", e => { if (sure && !e.target.closest?.(".sure")) { sure = ""; setTimeout(draw); } }, true);
 $("tabs").onscroll = edges;
@@ -381,7 +383,7 @@ function settings() {
     toggle("Cover the whole computer", S.whole, on => act("whole", { on })),
     toggle("Iranian sites skip the tunnel", S.iran, on => act("iran", { on })),
     link("Apps and sites", S.rules.length === 1 ? "1 rule" : S.rules.length ? `${S.rules.length} rules` : "No rules", () => go("rules")),
-    ...(S.subs.length ? [link("Subscriptions", S.subs.length, () => { way = "sub"; tab = shown = ""; go("configs"); })] : []),
+    ...(S.subs.length ? [link("Subscriptions", S.subs.length, () => { bySub = true; tab = shown = ""; go("configs"); })] : []),
     ...(S.whole ? [link("DNS", dnsName(S.dns), () => { dnsPick = ownText(S.dns) ? "own" : S.dns; $("dnsown").value = ownText(S.dns); said(""); go("dns"); })] : []),
     toggle("Move to a better config by itself", S.move, on => act("move", { on })),
     toggle("Open when the computer starts", S.login, on => call("/api/login", { on }).then(refresh)))];

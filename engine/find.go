@@ -15,6 +15,7 @@ type finding struct {
 	again  bool          // only the best known routes, once more
 	asked  bool          // the person wants it
 	part   bool          // the person chose which configs it looks at
+	looks  []*Config     // what it looks at
 	along  string        // the config in use, when it is not among those and runs along to be compared with them
 	got    chan struct{} // closed when a first route is known
 	first  Pick
@@ -160,6 +161,7 @@ func (a *App) search(again, asked bool) *finding {
 			add(p.Config)
 		}
 	}
+	f.looks = configs
 	s := newSearch(a.line, a.plain.Dial, configs, n, a.line.Kind == "mobile" || byVolume[f.key])
 	s.report = func(p Progress) {
 		if !f.over() {
