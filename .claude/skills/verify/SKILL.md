@@ -105,10 +105,10 @@ A raised `helperVersion` makes the app ask for the Mac's password once: the owne
   https://www.cloudflare.com/cdn-cgi/trace` ends at once with nothing. Without the rule it shows the server's address, also when the
   server has no IPv6: it goes by the name. At first Rah's own look at the sockets found no app over IPv6.
 - What finding the apps costs is in the log every five minutes: "apps looked for since", how many were not found and the longest
-  look. On a busy Mac (M4, 740 programs, load 45, rules for five apps) a new connection waited 1 ms, with 120 at once 6 ms and 21 at
-  most; the longest of 3474 looks in five minutes took 12 ms, and every app was found. While the core did the looking it was 2 to 5,
-  24 and 54 ms, and the longest look 27 and 192 ms. Seconds mean that the whole Mac stood still: once it was out of swap, and the
-  log said 10980 ms. macOS's own log (`/usr/bin/log show`) is nearly empty for such seconds.
+  look. On a busy Mac (M4, 740 programs, load 45 to 50, rules for five apps) a new connection waited 1 ms, with 120 at once 6 ms and 21
+  at most. The longest look in five minutes took 12 and 66 ms, and of 5573 looks one found no app. While the core did the looking it was
+  2 to 5, 24 and 54 ms, and the longest look 27 and 192 ms. Seconds mean that the whole Mac stood still: once it was out of swap, and
+  the log said 10980 ms. macOS's own log (`/usr/bin/log show`) is nearly empty for such seconds.
 - Off: `netstat -rn -f inet | grep 172.19.0` and `scutil --dns | grep 172.19.0` are both empty.
 - Browsers only: `scutil --proxy` shows 127.0.0.1, `nscurl` leaves through the server, plain `curl` does not. Gone after Off.
 
@@ -147,6 +147,8 @@ It puts Rah's own log beside what macOS wrote down. Read it in this order:
 1. "line ... silent" or DHCP trouble: Wi-Fi, router or operator. Rah can only wait, and must be back seconds after the line.
 2. "never answered ... while others were": a lookup went astray inside Rah. The name is a mark; its length helps to guess.
 3. Neither: the log says which route was in use, how long pages took, what the core reported and why Rah moved.
+4. The log breaks off without "Rah ends" and `crash.txt` is empty: the Mac may have been out of memory. macOS then stops one app after
+   the other: `/usr/bin/log show --last 1h --predicate 'process == "kernel" AND eventMessage CONTAINS "swap exhaustion"'` names them.
 
 The log is `rah.log` (before it `rah.1.log`) in `~/Library/Application Support/Rah`, on Windows in `%APPDATA%\Rah`. All well is one
 line in five minutes. `PROGRAMS GET NO PAGE` means that Rah's own check is content and the computer is not: the check goes
