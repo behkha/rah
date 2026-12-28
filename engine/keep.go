@@ -688,12 +688,10 @@ func throughPort(port int, limit time.Duration) *http.Client {
 	return browser(d.(proxy.ContextDialer).DialContext, true, limit)
 }
 
-// freePort keeps the port used last when it is free: programs set up by hand then stay right.
+// freePort keeps the port used last when it is free: programs set up by hand then stay right. The first time that is 21080. Where
+// neither is free any other will do, which is what 0 asks for.
 func freePort(last int) int {
-	for _, p := range []int{last, 21080, 0} {
-		if p == 0 && last == 0 {
-			p = 21080
-		}
+	for _, p := range []int{first2(last, 21080), 21080, 0} {
 		if l, err := net.Listen("tcp", net.JoinHostPort("127.0.0.1", strconv.Itoa(p))); err == nil {
 			defer l.Close()
 			return l.Addr().(*net.TCPAddr).Port

@@ -7,7 +7,7 @@ It builds the development server with the race detector and talks to it as the w
 nothing on the computer: no helper, no proxy setting, no name server. The connections it makes are real, so it needs
 links that work on the present network. Two halves run beside each other, each with a server of its own: about six
 minutes."""
-import base64, ipaddress, json, os, pathlib, re, subprocess, sys, tempfile, threading, time, urllib.parse, urllib.request
+import base64, ipaddress, json, os, pathlib, re, socket, subprocess, sys, tempfile, threading, time, urllib.parse, urllib.request
 
 APP = pathlib.Path(__file__).resolve().parents[2]
 if len(sys.argv) < 4:  # start both halves
@@ -71,6 +71,14 @@ def off():
     do("disconnect")
     return until(lambda s: s["phase"] == "off" and not s["want"] and not s["find"], 15)
 
+
+# Another program has the port that the first connection would like.
+taken = socket.socket()
+try:
+    taken.bind(("127.0.0.1", 21080))
+    taken.listen()
+except OSError:
+    pass  # one has it already: the installed app, or the other half
 
 p = boot()
 s, t = until(lambda s: s["network"], 20)
@@ -227,6 +235,7 @@ if HALF == "search":
 log = (DATA / "rah.log").read_text()
 told = [t for t in ("asked to connect", "shows on, was connecting", "search: ", "line: ") if t not in log]
 show("the log tells what happened", not told, 0, told or f"{len(log.splitlines())} lines")
+show("no connection was tried on a port that is taken", "did not start" not in log, 0, next((l[23:] for l in log.splitlines() if "did not start" in l), ""))
 def private(links):
     """Everything in the links that must not turn up in the log: IDs, passwords, keys, servers, domains and the names."""
     out = set()

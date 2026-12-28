@@ -43,7 +43,6 @@ LABDNS=google LAB=names /tmp/rah-lab configs.txt    # names as programs get them
 python3 build/test/flows.py
 ```
 About ten minutes. Every line must say PASS. Data races are counted; the known ones are all inside xray-core.
-- Beside the installed app the very first connection takes 31 s: both want port 21080 (issue 7). It is not a slow search.
 - On a weak line failures say nothing about the app. A far end on this computer takes the operator out of it:
 ```bash
 go build -tags lab -o /tmp/farend ./cmd/farend && mkdir -p /tmp/far && /tmp/farend /tmp/far &
