@@ -64,6 +64,7 @@ type App struct {
 	other    string // the name of another VPN that is on
 
 	configs  []*Config
+	names    map[string]string
 	pings    map[string]pong // what pings on this line found, by config
 	pinging  *pinging        // nil when none is under way
 	phase    string
@@ -86,9 +87,25 @@ func NewApp(dir string) (*App, error) {
 		return nil, err
 	}
 	journal.path = filepath.Join(dir, "rah.log")
-	a := &App{store: s, phase: Off, pings: map[string]pong{}, update: &update{}, wake: make(chan struct{}, 1), peek: make(chan struct{}, 1), gone: make(chan struct{})}
-	a.configs = gather(context.Background(), s.configs(), nil, s.resolved())
+	a := &App{store: s, phase: Off, names: map[string]string{}, pings: map[string]pong{}, update: &update{}, wake: make(chan struct{}, 1), peek: make(chan struct{}, 1), gone: make(chan struct{})}
+	s.read(func(d *data) {
+		for _, n := range d.Networks {
+			for _, p := range n.Picks { // from an earlier run, under the names of that time
+				a.names[p.Name] = p.Config
+			}
+		}
+	})
+	a.take(gather(context.Background(), s.configs(), nil, s.resolved()))
 	return a, nil
+}
+
+// take makes these the configs, and adds what they are called to the names there have been since the start, see unnamed. Call with mu
+// held.
+func (a *App) take(configs []*Config) {
+	a.configs = configs
+	for _, c := range configs {
+		a.names[c.Name] = c.Key
+	}
 }
 
 // CleanUp takes back what a copy of the app that was ended by force may have left in the system's settings.
@@ -333,7 +350,7 @@ func (a *App) reload(ctx context.Context) {
 			}
 		}
 	})
-	a.set(func() { a.configs = configs; a.now = a.standing() })
+	a.set(func() { a.take(configs); a.now = a.standing() })
 }
 
 // standing is what the window shows for this network: the running route, else the best remembered one. Call with mu held.

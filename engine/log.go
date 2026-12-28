@@ -184,27 +184,22 @@ func (a *App) words(p Pick) string {
 	return fmt.Sprintf("%s at %s (%s)", what, at, p.Setup.Words())
 }
 
-// unnamed is a message of the window with labels in place of names, those of remembered routes too: a config may have been
-// renamed since. Call with mu held.
+// unnamed is a message of the window with labels in place of names. A route goes by the name its config had when it was found. The
+// provider may have changed that since, or taken the config away, even while it is in use. Call with mu held.
 func (a *App) unnamed(text string) string {
-	labels := map[string]string{}
-	a.store.read(func(d *data) {
-		for _, n := range d.Networks {
-			for _, p := range n.Picks {
-				labels[p.Name] = "config " + p.Config[:min(4, len(p.Config))]
-			}
-		}
-	})
-	for _, c := range a.configs {
-		labels[c.Name] = c.label()
-	}
-	names := slices.SortedFunc(maps.Keys(labels), func(x, y string) int { return len(y) - len(x) }) // "ws 2" before "ws"
+	names := slices.SortedFunc(maps.Keys(a.names), func(x, y string) int { return len(y) - len(x) }) // "ws 2" before "ws"
+	var pairs []string
 	for _, name := range names {
 		if len(name) > 2 {
-			text = strings.ReplaceAll(text, name, labels[name])
+			key := a.names[name]
+			label := "config " + key[:min(4, len(key))]
+			if c := a.config(key); c != nil {
+				label = c.label()
+			}
+			pairs = append(pairs, name, label)
 		}
 	}
-	return text
+	return strings.NewReplacer(pairs...).Replace(text)
 }
 
 // fetchNotes gets what the helper has to say. It asks over a channel of its own: on the one that holds the tunnel a single
