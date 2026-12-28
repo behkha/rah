@@ -102,10 +102,10 @@ A raised `helperVersion` makes the app ask for the Mac's password once: the owne
   A site that skips the tunnel, `cloudflare.com`, does it in every app. With "Everything else skips the tunnel" on and `gstatic.com`
   set to skip it too, Rah stays connected and still finds out when the config dies.
 - What finding the apps costs is in the log every five minutes: "apps looked for since", how many were not found and the longest
-  look. On a busy Mac (M4, 800 programs) a new connection waited 2 to 5 ms, with 120 at once 24 ms and 54 at most; the longest look in
-  five minutes took 27 and 192 ms. That was when the core did the looking. Rah now does it itself and asks the programs found last
-  first: put the new numbers here. Seconds mean that the whole Mac stood still: once it was out of swap, and the log said 10980 ms.
-  macOS's own log (`/usr/bin/log show`) is nearly empty for such seconds.
+  look. On a busy Mac (M4, 740 programs, load 45, rules for five apps) a new connection waited 1 ms, with 120 at once 6 ms and 21 at
+  most; the longest of 3474 looks in five minutes took 12 ms, and every app was found. While the core did the looking it was 2 to 5,
+  24 and 54 ms, and the longest look 27 and 192 ms. Seconds mean that the whole Mac stood still: once it was out of swap, and the
+  log said 10980 ms. macOS's own log (`/usr/bin/log show`) is nearly empty for such seconds.
 - Off: `netstat -rn -f inet | grep 172.19.0` and `scutil --dns | grep 172.19.0` are both empty.
 - Browsers only: `scutil --proxy` shows 127.0.0.1, `nscurl` leaves through the server, plain `curl` does not. Gone after Off.
 
