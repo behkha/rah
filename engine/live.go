@@ -169,8 +169,18 @@ func StartLive(s Spec) (*Live, error) {
 	rules = append(rules,
 		obj{"inboundTag": []string{ownTag}, "outboundTag": "proxy"},
 		obj{"user": []string{appUser + WayBlock}, "outboundTag": "block"},
-		// The filter's own answers for blocked sites. A program that still holds one gets the real site: the server reads
-		// the name from the request.
+	)
+	// The filter's own answers for blocked sites. A program that still holds one gets the real site: the server reads the name
+	// from the request. That goes for a site that skips the tunnel as well, since past it the address leads nowhere, but not for
+	// one the person has blocked.
+	for _, g := range sites {
+		to := "proxy"
+		if g.way == WayBlock {
+			to = "block"
+		}
+		rules = append(rules, obj{"domain": g.domains(), "ip": filterRange, "outboundTag": to})
+	}
+	rules = append(rules,
 		obj{"ip": filterRange, "outboundTag": "proxy"},
 		obj{"ip": []string{iranDNS}, "outboundTag": "direct"},
 		obj{"inboundTag": []string{"names-direct"}, "outboundTag": "direct"},
@@ -179,10 +189,7 @@ func StartLive(s Spec) (*Live, error) {
 	)
 	var servers []any
 	for _, g := range sites {
-		names := make([]string, len(g.names))
-		for i, n := range g.names {
-			names[i] = "domain:" + n
-		}
+		names := g.domains()
 		send(g.way, obj{"domain": names})
 		// The core asks the first server that is there for a name, so these have the order of the rules. Where a site is nearest
 		// without the tunnel only the line's own servers know, and names inside a company nobody else knows at all.

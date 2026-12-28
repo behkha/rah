@@ -188,6 +188,15 @@ type sameWay struct {
 	names []string
 }
 
+// domains are sites the way the core's rules want them: each with every name that ends in it.
+func (g sameWay) domains() []string {
+	out := make([]string, len(g.names))
+	for i, n := range g.names {
+		out[i] = "domain:" + n
+	}
+	return out
+}
+
 // narrowFirst groups the rules of one kind for the core, where the first group that fits decides: the narrower a name, the
 // earlier. Two names of one width never fit the same place. So they can be sorted by way, and the groups are few.
 func narrowFirst(rules []Rule, kind string) (out []sameWay) {

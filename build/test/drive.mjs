@@ -112,16 +112,21 @@ try {
     await until(s => s.phase === "on", 30); before = log().length;
   };
   const places = { text: "wikipedia.org 216.239.35.8" }, app = { rules: [{ kind: "app", name: "curl.exe" }] };
-  const page = () => curl("-o", "NUL", "-w", "%{http_code} %{remote_ip} %{time_total}", "https://www.wikipedia.org/");
+  const page = (...more) => curl("-o", "NUL", "-w", "%{http_code} %{remote_ip} %{time_total}", ...more, "https://www.wikipedia.org/");
   const ended = r => { const [code, ip, secs] = r.split(" "); return code === "000" && !!ip && secs < 5 && !log().slice(before).includes(ip); };
+  const filter = ["--resolve", "www.wikipedia.org:443:10.10.34.36"]; // for a program that still has the filter's address for the site
   await rule(places, "block"); got = page();
   check("a blocked site ends at once and does not get through", ended(got), got);
+  got = page(...filter);
+  check("nor does it at the filter's address", ended(got), got);
   got = clock("216.239.35.8");
   check("nor does UDP to a blocked address", /^none/.test(got) && !log().slice(before).includes("216.239.35.8"), got);
   await rule(places, ""); await rule(app, "block"); got = page();
   check("a blocked app ends at once as well", ended(got), got);
   await rule(app, ""); got = page();
   check("without the rules the site opens again", got.startsWith("200"), got);
+  got = page(...filter, "-m", "4");
+  check("and the filter's address leads into the tunnel", log().slice(before).includes("10.10.34.36"), got);
   got = clock("216.239.35.12", "[void]$u.Send($q,48,'216.239.35.12',443);");
   check("QUIC is refused in the tunnel, other UDP from the same port is not", /^answer/.test(got) && log().slice(before).includes("216.239.35.12:123") && !log().slice(before).includes("216.239.35.12:443"), got);
   await press("#tophone"); await sleep(600); await shot("3-phone");
