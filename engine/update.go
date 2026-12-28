@@ -118,7 +118,9 @@ func (a *App) Look(ctx context.Context) error {
 			note("update: no more is known about it: %v", why(err))
 			return nil
 		}
-		a.learn(r)
+		if !a.learn(r) {
+			return nil // thrown away meanwhile: the next look asks anew
+		}
 	}
 	a.store.change(func(d *data) { d.Looked = time.Now() })
 	return nil
