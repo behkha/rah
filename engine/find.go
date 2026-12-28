@@ -67,7 +67,11 @@ func (a *App) Choose(keys []string) {
 	}
 	a.mu.Lock()
 	configs := a.configs
+	here, _ := a.store.network(a.id.Key)
 	a.mu.Unlock()
+	if here.All && !slices.ContainsFunc(configs, func(c *Config) bool { return !on[c.Key] }) {
+		return // "Try all" has ticked them for this network. Whoever leaves it at that chooses nothing new for the others
+	}
 	for _, c := range configs {
 		if !on[c.Key] {
 			part[c.Link.Sub] = []string{}
