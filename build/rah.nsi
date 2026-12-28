@@ -5,7 +5,7 @@ Unicode true
 !define NAME "Rah"
 !define UNKEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\Rah"
 !ifndef VERSION
-  !define VERSION "1.2.0"
+  !define VERSION "1.2.1"
 !endif
 Name "${NAME}"
 OutFile "..\dist\Rah-Setup.exe"
