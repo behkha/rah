@@ -1,7 +1,7 @@
 {
   "RT_GROUP_ICON": { "APP": { "0000": "icon.ico" } },
   "RT_MANIFEST": { "#1": { "0409": {
-    "identity": { "name": "Rah", "version": "1.1.0.0" },
+    "identity": { "name": "Rah", "version": "1.2.0.0" },
     "description": "Rah",
     "minimum-os": "win10",
     "execution-level": "as invoker",
@@ -11,7 +11,7 @@
     "long-path-aware": true
   } } },
   "RT_VERSION": { "#1": { "0000": {
-    "fixed": { "file_version": "1.1.0.0", "product_version": "1.1.0.0" },
-    "info": { "0409": { "FileDescription": "Rah", "ProductName": "Rah", "FileVersion": "1.1.0", "ProductVersion": "1.1.0", "OriginalFilename": "Rah.exe", "InternalName": "Rah" } }
+    "fixed": { "file_version": "1.2.0.0", "product_version": "1.2.0.0" },
+    "info": { "0409": { "FileDescription": "Rah", "ProductName": "Rah", "FileVersion": "1.2.0", "ProductVersion": "1.2.0", "OriginalFilename": "Rah.exe", "InternalName": "Rah" } }
   } } }
 }

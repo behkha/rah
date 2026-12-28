@@ -38,10 +38,11 @@ type App struct {
 	store   *Store
 	Changed func() // called after every change; must not block
 
-	wake chan struct{} // tells keep to look again
-	peek chan struct{} // tells watchLine to look now
-	gone chan struct{} // closed when keep has taken everything down
-	load sync.Mutex    // one reading of the configs at a time
+	wake  chan struct{}       // tells keep to look again
+	peek  chan struct{}       // tells watchLine to look now
+	gone  chan struct{}       // closed when keep has taken everything down
+	load  sync.Mutex          // one reading of the configs at a time
+	names map[string][]string // what the last lookup said about their servers, held by load
 
 	mu      sync.Mutex
 	root    context.Context
@@ -64,7 +65,7 @@ type App struct {
 	other    string // the name of another VPN that is on
 
 	configs  []*Config
-	names    map[string]string
+	called   map[string]string
 	pings    map[string]pong // what pings on this line found, by config
 	pinging  *pinging        // nil when none is under way
 	phase    string
@@ -87,15 +88,15 @@ func NewApp(dir string) (*App, error) {
 		return nil, err
 	}
 	journal.path = filepath.Join(dir, "rah.log")
-	a := &App{store: s, phase: Off, names: map[string]string{}, pings: map[string]pong{}, update: &update{}, wake: make(chan struct{}, 1), peek: make(chan struct{}, 1), gone: make(chan struct{})}
+	a := &App{store: s, phase: Off, called: map[string]string{}, pings: map[string]pong{}, update: &update{}, wake: make(chan struct{}, 1), peek: make(chan struct{}, 1), gone: make(chan struct{})}
 	s.read(func(d *data) {
 		for _, n := range d.Networks {
 			for _, p := range n.Picks { // from an earlier run, under the names of that time
-				a.names[p.Name] = p.Config
+				a.called[p.Name] = p.Config
 			}
 		}
 	})
-	a.take(gather(context.Background(), s.configs(), nil, s.resolved()))
+	a.take(gather(s.configs(), nil, s.resolved()))
 	return a, nil
 }
 
@@ -104,7 +105,7 @@ func NewApp(dir string) (*App, error) {
 func (a *App) take(configs []*Config) {
 	a.configs = configs
 	for _, c := range configs {
-		a.names[c.Name] = c.Key
+		a.called[c.Name] = c.Key
 	}
 }
 
@@ -315,7 +316,7 @@ func (a *App) lookAt(ctx context.Context, line Line) {
 	if news {
 		note("line: %s, %d name servers of its own, looked at in %.1f s", whose(id, reach), len(own), took.Seconds())
 		if reach == ReachWorld {
-			a.reload(ctx)
+			a.reload(ctx, true)
 		}
 		a.nudge()
 	}
@@ -332,17 +333,22 @@ func whose(id Identity, reach Reach) string {
 	return id.Name + " (" + key + ")"
 }
 
-// reload groups the stored links into configs, looking up server names on the current line.
-func (a *App) reload(ctx context.Context) {
+// reload groups the stored links into configs, looking up server names on the current line. Without lookUp the answers from
+// before count, and the list is right at once.
+func (a *App) reload(ctx context.Context, lookUp bool) {
 	a.load.Lock()
 	defer a.load.Unlock()
 	a.mu.Lock()
 	var plain dialFunc
-	if a.plain != nil && a.known && a.reach == ReachWorld {
+	if lookUp && a.plain != nil && a.known && a.reach == ReachWorld {
 		plain = a.plain.Dial
 	}
 	a.mu.Unlock()
-	configs := gather(ctx, a.store.configs(), plain, a.store.resolved())
+	links := a.store.configs()
+	if plain != nil {
+		a.names = serverNames(ctx, links, plain)
+	}
+	configs := gather(links, a.names, a.store.resolved())
 	a.store.change(func(d *data) {
 		for _, c := range configs {
 			if !c.Front && !isIP(c.Link.Address) && len(c.Addrs) > 0 {

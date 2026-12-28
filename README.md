@@ -6,7 +6,7 @@ Rah connects a Mac or a Windows 11 computer through your own proxy configs. It s
 config with the settings that suit it there, connects with the fastest and remembers it. On another network it does the
 same again by itself.
 
-![Rah connected on Irancell, and its configs in groups with speeds and pings. The configs are examples.](docs/window.png)
+![Rah connected on Irancell, and its configs in tabs with speeds and pings. The configs are examples.](docs/window.png)
 
 Rah comes without a server. You need a config link (`vless`, `vmess`, `trojan`, `hysteria2` or `ss`) or the `https://`
 address of a subscription, from a server of your own or from someone who shares theirs with you.
@@ -50,16 +50,17 @@ Closing the window leaves the connection on. Rah stays in the menu bar on a Mac 
 
 ## Many configs
 
-![Configs by country with their pings, and the choice of what to test. The configs are examples.](docs/groups.png)
+![The configs of one subscription with their pings, and the choice of what to test. The configs are examples.](docs/groups.png)
 
-- **All configs** sorts them into groups: by subscription, by country or by type. Click a group’s name to fold it up or down.
-  The country comes from the config’s name.
-- **Ping** shows within seconds which configs answer and how long the way there and back is: of all of them, of a group or of
-  a single one. It says nothing about speed, and one that does not answer may still work: only a search tries every setting.
+- **All configs** gives every subscription a tab, or every country or type. The arrow at the end of the row shows all tabs at
+  once. The country comes from the config’s name.
+- **Ping** shows within seconds which configs answer and how long the way there and back is: of the open tab or of a single
+  one. It says nothing about speed, and one that does not answer may still work: only a search tries every setting.
 - **Find the best** asks which configs to test. One tick takes a whole subscription, and the fewer you take, the sooner it is
   done. Rah remembers the choice and keeps to it when it looks again by itself. If none of them gets through on a network, it
   offers the others there. While Rah is testing a long list, **Choose configs** on the first page cuts it down.
 - A subscription has the name its provider gave it. To choose one yourself, put it behind the address: `https://…#My name`.
+  **Remove** on its tab takes it out again, with its configs. If you are connected through it, Rah moves to another one.
 
 ## Apps and sites
 

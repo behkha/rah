@@ -82,7 +82,7 @@ func (a *App) step(ctx context.Context, c *conn) time.Duration {
 	case count == 0:
 		c.down()
 		a.set(func() {
-			a.want, a.phase = false, Off
+			a.want, a.phase, a.now = false, Off, nil
 			a.note = &Note{Kind: "warn", Text: "There are no configs yet.", Label: "Add configs", Do: "add"}
 		})
 		return idle
@@ -541,6 +541,10 @@ func (a *App) settle(c *conn, p Pick) {
 		a.now, a.phase, a.note, a.port = &p, On, nil, c.spec.ownPort()
 		a.covers = map[bool]string{true: "whole", false: "browsers"}[c.spec.Whole]
 		a.now = a.standing()
+		if a.config(p.Config) == nil { // removed while it came up
+			a.redo++
+			ring(a.wake)
+		}
 	})
 }
 

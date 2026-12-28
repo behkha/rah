@@ -178,6 +178,32 @@ if HALF == "wishes":
     connected("off and on again in one breath")
     time.sleep(5)
     show("and it stays on", state()["phase"] == "on")
+    key = state()["now"]["config"]
+    do("use", key=key)
+    connected("pinned to one that works")
+    t = time.time()
+    do("remove", key=key)
+    show("a config is off the list at once", key not in [c["key"] for c in state()["configs"]], time.time() - t)
+    s, t = until(lambda s: s["phase"] == "on" and s["now"]["config"] != key, 60)
+    show("the one in use is removed: on with another, nothing pinned", s and not s["pinned"], t, s and s["now"]["name"])
+    p.terminate()
+    p.wait()
+
+    # The same configs again, this time from two subscriptions.
+    d = json.loads((DATA / "state.json").read_text())
+    links, one, two = [l for l in LINKS.splitlines() if "://" in l], "https://192.0.2.7/1#One", "https://192.0.2.7/2#Two"
+    d.update(links=[], hidden=[], subs=[one, two], subLinks={one: links[: len(links) // 2], two: links[len(links) // 2 :]}, subNames={one: "", two: ""}, subsAt=time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()))
+    (DATA / "state.json").write_text(json.dumps(d))
+    p = boot()
+    do("connect")
+    connected("connected through a subscription")
+    sub = next(c["sub"] for c in state()["configs"] if c["current"])
+    do("removesub", key=sub)
+    s, t = until(lambda s: s["phase"] == "on" and any(c["current"] for c in s["configs"]), 60)
+    show("the subscription in use is removed: on with the other one", s and all(c["sub"] != sub for c in s["configs"]), t, s and s["now"]["name"])
+    do("removesub", key=one if sub == two else two)
+    s, t = until(lambda s: s["phase"] == "off" and not s["want"], 15)
+    show("the last one is removed: off, and says why", s and not s["configs"] and s["note"], t, s and s["note"] and s["note"]["text"])
     p.terminate()
     p.wait()
 

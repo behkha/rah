@@ -52,28 +52,30 @@ func land(name string) string {
 	return first(found...)
 }
 
-// gather groups links into configs. plain is used to look up server names and may be nil when offline.
-func gather(ctx context.Context, links []*Link, plain dialFunc, resolved map[string]string) []*Config {
-	names := map[string][]string{}
-	if plain != nil {
-		type answer struct {
-			name  string
-			addrs []string
-		}
-		ch, n := make(chan answer), 0
-		for _, l := range links {
-			if _, seen := names[l.Address]; isIP(l.Address) || seen {
-				continue
-			}
-			names[l.Address] = nil
-			n++
-			go func(name string) { ch <- answer{name, lookup(ctx, plain, name)} }(l.Address)
-		}
-		for range n {
-			a := <-ch
-			names[a.name] = a.addrs
-		}
+// serverNames looks up the servers of links that go by a name.
+func serverNames(ctx context.Context, links []*Link, plain dialFunc) map[string][]string {
+	type answer struct {
+		name  string
+		addrs []string
 	}
+	names, ch, n := map[string][]string{}, make(chan answer), 0
+	for _, l := range links {
+		if _, seen := names[l.Address]; isIP(l.Address) || seen {
+			continue
+		}
+		names[l.Address] = nil
+		n++
+		go func(name string) { ch <- answer{name, lookup(ctx, plain, name)} }(l.Address)
+	}
+	for range n {
+		a := <-ch
+		names[a.name] = a.addrs
+	}
+	return names
+}
+
+// gather groups links into configs. names are the addresses of their servers, resolved the ones known from an earlier start.
+func gather(links []*Link, names map[string][]string, resolved map[string]string) []*Config {
 	var out []*Config
 	byKey := map[string]*Config{}
 	for _, l := range links {

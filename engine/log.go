@@ -187,11 +187,11 @@ func (a *App) words(p Pick) string {
 // unnamed is a message of the window with labels in place of names. A route goes by the name its config had when it was found. The
 // provider may have changed that since, or taken the config away, even while it is in use. Call with mu held.
 func (a *App) unnamed(text string) string {
-	names := slices.SortedFunc(maps.Keys(a.names), func(x, y string) int { return len(y) - len(x) }) // "ws 2" before "ws"
+	names := slices.SortedFunc(maps.Keys(a.called), func(x, y string) int { return len(y) - len(x) }) // "ws 2" before "ws"
 	var pairs []string
 	for _, name := range names {
 		if len(name) > 2 {
-			key := a.names[name]
+			key := a.called[name]
 			label := "config " + key[:min(4, len(key))]
 			if c := a.config(key); c != nil {
 				label = c.label()
