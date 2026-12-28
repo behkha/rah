@@ -242,7 +242,6 @@ type coreNotes struct {
 	seen          map[string]int
 	asked, failed int // lookups
 	slowest       time.Duration
-	shared        int // UDP flows of lookups and of other traffic that came in from one address, where lookups can get lost
 	owned, orphan int // flows whose app was looked for because of the rules, and those without one to be found
 	longest       time.Duration
 }
@@ -254,6 +253,7 @@ func (*coreNotes) Severity() xlog.Severity { return xlog.Severity_Info }
 var (
 	corePrefix = regexp.MustCompile(`^\[\w+\] (\[\d+\] )?`)
 	ownPort    = regexp.MustCompile(`:\d+->`)
+	streamNo   = regexp.MustCompile(`(stream (?:ID )?)\d+`)
 )
 
 func (n *coreNotes) Handle(m xlog.Message) {
@@ -271,14 +271,11 @@ func (n *coreNotes) Handle(m xlog.Message) {
 		n.failure(fmt.Sprintf("name server %s: %v", m.Server, m.Error))
 	case *xlog.GeneralMessage:
 		text := m.String()
-		n.mu.Lock()
-		defer n.mu.Unlock()
-		if strings.Contains(text, "processing from udp:") && strings.Contains(text, " from udp:"+nameSide+":") != strings.Contains(text, " to udp:"+tunDNS+":") {
-			n.shared++
-		}
 		if m.Severity > xlog.Severity_Warning && !strings.Contains(text, "failed to process outbound traffic") {
 			return // hundreds a minute, each with the site somebody goes to
 		}
+		n.mu.Lock()
+		defer n.mu.Unlock()
 		n.failure(ownPort.ReplaceAllString(corePrefix.ReplaceAllString(text, ""), "->"))
 	}
 }
@@ -295,9 +292,10 @@ func (n *coreNotes) owner(took time.Duration, found bool) {
 
 // failure counts one kind of failure. Call with mu held.
 func (n *coreNotes) failure(text string) {
-	text = tidy(text)
-	if r := []rune(text); len(r) > 300 {
-		text = string(r[:300])
+	// Every stream has another number, and that makes no new kind.
+	text = streamNo.ReplaceAllString(tidy(text), "${1}N")
+	if r := []rune(text); len(r) > 300 { // the cause stands at the end
+		text = string(r[:100]) + " … " + string(r[len(r)-200:])
 	}
 	if n.seen == nil {
 		n.seen = map[string]int{}
@@ -332,10 +330,7 @@ func (n *coreNotes) turn(all bool) {
 	if n.owned > 0 {
 		note("apps looked for since %s: %d, %d not found, longest %.0f ms", n.since.Format("15:04:05"), n.owned, n.orphan, n.longest.Seconds()*1000)
 	}
-	if n.shared > 0 {
-		note("LOOKUPS CAN GET LOST: they and other traffic came from one address, %d times", n.shared)
-	}
-	n.since, n.seen, n.asked, n.failed, n.slowest, n.shared = time.Now(), nil, 0, 0, 0, 0
+	n.since, n.seen, n.asked, n.failed, n.slowest = time.Now(), nil, 0, 0, 0
 	n.owned, n.orphan, n.longest = 0, 0, 0
 }
 

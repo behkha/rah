@@ -234,9 +234,10 @@ try {
   writeFileSync(`${dir}/rah.log`, told);
   check("the log tells what happened, the helper's part too", ["asked to connect", "shows on", "helper: start done", "lookups since"].every(t => told.includes(t)), `${told.split("\n").length} lines`);
   check("and what the helper wrote down before anybody was connected", /helper \d+ starts/.test(told));
-  check("no lookup came in from the address of other traffic", told && !told.includes("LOOKUPS CAN GET LOST"));
   const open = told.replace(/edge [\d.]+/g, "").match(/(?<![\d.])(?!10\.|127\.|192\.168\.|169\.254\.|172\.(?:1[6-9]|2\d|3[01])\.|1\.1\.1\.1|8\.8\.8\.8|0\.0\.0\.0)\d+\.\d+\.\d+\.\d+/g);
   check("and holds no link, no ID and nobody's address", told && !/:\/\/|[0-9a-f]{8}-[0-9a-f]{4}-/.test(told) && !open, open);
+  const line = told.match(/line: .* name servers/)?.[0], { key } = (await state()).network; // abroad half of the public address is in the key
+  check("nor half of it", line && !told.includes(key), line);
   ps("Get-Process Rah | Where-Object SessionId -ne 0 | Stop-Process -Force"); await sleep(1500);
 
   // An update, without a version that is out: this run's own installer lies where the download of one would. A file that is missing

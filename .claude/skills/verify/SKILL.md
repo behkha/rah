@@ -152,6 +152,6 @@ It puts Rah's own log beside what macOS wrote down. Read it in this order:
 
 The log is `rah.log` (before it `rah.1.log`) in `~/Library/Application Support/Rah`, on Windows in `%APPDATA%\Rah`. All well is one
 line in five minutes. `PROGRAMS GET NO PAGE` means that Rah's own check is content and the computer is not: the check goes
-through the local port, programs do not. `LOOKUPS CAN GET LOST` means that the fault of 1.0.1 is back. A crash is put into the
-log at the next start. "gRPC 8443 1a2b" is the config whose key in `state.json` starts that way. New lines go through `note`,
-which masks links, keys, IDs, servers and sites; a config's own name is never written, it may be an address.
+through the local port, programs do not. A crash is put into the log at the next start. "gRPC 8443 1a2b" is the config whose key in
+`state.json` starts that way. New lines go through `note`, which masks links, keys, IDs, servers and sites; a config's own name is
+never written, it may be an address.

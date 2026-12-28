@@ -491,18 +491,19 @@ func (a *App) bring(ctx context.Context, c *conn, p Pick) error {
 	}
 	if c.up {
 		s.Port, s.Own = c.spec.Port, c.spec.Own
-		var err error
+		err := errors.New("more than the route changes")
 		if s.sameFrame(c.spec) {
 			if err = c.swap(ctx, s); err == nil {
 				note("on %s: route exchanged in %.1f s", a.words(p), time.Since(t0).Seconds())
 				a.settle(c, p)
 				return nil
 			}
+			err = fmt.Errorf("exchanging the route: %w", err)
 		}
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
-		note("the connection is made anew for %s (exchanging the route: %v)", a.words(p), err)
+		note("the connection is made anew for %s (%v)", a.words(p), err)
 		a.set(func() { a.phase = Connecting }) // nothing is covered for a moment
 	}
 	c.down()

@@ -75,6 +75,7 @@ def off():
 p = boot()
 s, t = until(lambda s: s["network"], 20)
 show("network recognised", s, t, s and s["network"]["name"])
+half = {s["network"]["key"]} if s and "-" in s["network"]["key"] else set()  # abroad half of the public address is in it
 t, r = time.time(), do("look")
 s = state()
 show("GitHub says which version is the newest", not r.get("error"), time.time() - t, r.get("error") or s["update"] and s["update"]["version"] or "this one")
@@ -243,7 +244,7 @@ def private(links):
     return {x for x in out if len(x) > 5 and not x.startswith("192.168.")}
 
 
-hidden = private(LINKS)
+hidden = private(LINKS) | half
 lines = [l.replace("edge ", "") if "edge " in l else l for l in log.splitlines()]  # a route's own Cloudflare address is meant to be there
 edges = set(re.findall(r"edge ([\d.]+)", log))
 seen = [x for x in hidden if x not in edges and any(x in l for l in lines)]

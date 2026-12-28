@@ -5,6 +5,7 @@ import (
 	"errors"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"sync"
 	"time"
 )
@@ -310,7 +311,8 @@ func whose(id Identity, reach Reach) string {
 	case ReachLocal:
 		return "only addresses in Iran answer"
 	}
-	return id.Name + " (" + id.Key + ")"
+	key, _, _ := strings.Cut(id.Key, "-") // abroad half of the public address comes after it
+	return id.Name + " (" + key + ")"
 }
 
 // reload groups the stored links into configs, looking up server names on the current line.
