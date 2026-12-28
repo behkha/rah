@@ -111,15 +111,15 @@ func (a *App) Look(ctx context.Context) error {
 	if r == nil || r.Version != v {
 		r = &Release{Version: v}
 		note("update: %s is out, this is %s", v, Version)
+		a.keepRelease(r) // the version alone is worth showing
 	}
 	if r.Hash == "" {
-		if err := a.describe(ctx, r); err != nil { // the version alone is worth showing; the rest is asked for again
+		if err := a.describe(ctx, r); err != nil { // asked for again. What a download has learned meanwhile stays
 			note("update: no more is known about it: %v", why(err))
-			a.keepRelease(r)
 			return nil
 		}
+		a.learn(r)
 	}
-	a.keepRelease(r)
 	a.store.change(func(d *data) { d.Looked = time.Now() })
 	return nil
 }
@@ -261,23 +261,31 @@ func (a *App) learn(r *Release) (still bool) {
 	return
 }
 
-// keepRelease stores the newest version there is, or that there is none, and throws away what is here of any other.
+// keepRelease stores the newest version there is, or that there is none, and throws away what is here of any other. What is known
+// about that version already stays.
 func (a *App) keepRelease(r *Release) {
-	if r != nil && a.learn(r) {
-		return
-	}
-	a.store.change(func(d *data) {
-		if d.Release = nil; r != nil {
-			c := *r
-			d.Release = &c
+	known := false
+	a.set(func() { // both at once: a download that starts now belongs to the version it finds
+		a.store.change(func(d *data) {
+			if known = r != nil && d.Release != nil && d.Release.Version == r.Version; known {
+				return
+			}
+			if d.Release = nil; r != nil {
+				c := *r
+				d.Release = &c
+			}
+		})
+		if known {
+			return
 		}
-	})
-	a.set(func() {
 		if a.update.end != nil {
 			a.update.end()
 		}
 		a.update = &update{asked: a.update.asked}
 	})
+	if known {
+		return
+	}
 	old, _ := os.ReadDir(a.updates())
 	for _, e := range old {
 		if r == nil || e.Name() != r.Version {
@@ -344,12 +352,12 @@ func checkOpen(f io.Reader, hash string) error {
 
 // Fetch downloads the newer version. A part that is here already stays, so it goes on where it ended.
 func (a *App) Fetch() {
-	r := a.release()
+	var r *Release
 	var u *update
 	var ctx context.Context
 	var last, over chan struct{}
 	a.set(func() {
-		if r != nil && a.root != nil && a.update.end == nil && !a.update.ready {
+		if r = a.release(); r != nil && a.root != nil && a.update.end == nil && !a.update.ready {
 			u = a.update
 			ctx, u.end = context.WithCancel(a.root)
 			u.trouble = ""
