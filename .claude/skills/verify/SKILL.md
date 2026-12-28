@@ -101,6 +101,9 @@ A raised `helperVersion` makes the app ask for the Mac's password once: the owne
   page shows the operator's address in Safari and the server's in Chrome: Safari leaves the network to a program of the system.
   A site that skips the tunnel, `cloudflare.com`, does it in every app. With "Everything else skips the tunnel" on and `gstatic.com`
   set to skip it too, Rah stays connected and still finds out when the config dies.
+- On, with the program `curl` blocked, over IPv6 too: `curl -6 -m 9 --resolve 'www.cloudflare.com:443:[2606:4700::6810:7b60]'
+  https://www.cloudflare.com/cdn-cgi/trace` ends at once with nothing. Without the rule it shows the server's address, also when the
+  server has no IPv6: it goes by the name. At first Rah's own look at the sockets found no app over IPv6.
 - What finding the apps costs is in the log every five minutes: "apps looked for since", how many were not found and the longest
   look. On a busy Mac (M4, 740 programs, load 45, rules for five apps) a new connection waited 1 ms, with 120 at once 6 ms and 21 at
   most; the longest of 3474 looks in five minutes took 12 ms, and every app was found. While the core did the looking it was 2 to 5,

@@ -20,9 +20,13 @@ struct flow {
 	int near_port, far_port;         // no far_port: where it goes is not known
 };
 
-static int same(const void *a, const void *b, const struct flow *f) {
-	int skip = f->v4 ? 12 : 0;
-	return !memcmp((const char *)a + skip, (const char *)b + skip, 16 - skip);
+// Whether the address of a socket is the one in the packet. Inside a link-local IPv6 address, fe80::, macOS keeps the number of its card,
+// and the packet does not have it. The virtual card has only such an address for IPv6.
+static int same(const void *socket, const void *packet, const struct flow *f) {
+	const unsigned char *s = socket, *p = packet;
+	if (f->v4) return !memcmp(s + 12, p + 12, 4);
+	int local = p[0] == 0xfe && (p[1] & 0xc0) == 0x80;
+	return !memcmp(s, p, local ? 2 : 4) && !memcmp(s + 4, p + 4, 12);
 }
 
 // Whether a program has the socket that a flow comes from.

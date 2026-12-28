@@ -15,7 +15,7 @@ import (
 const Version = "1.1.0"
 
 // helperVersion changes when the helper's own work changes. Only then is it installed again, which asks for permission.
-const helperVersion = "9"
+const helperVersion = "10"
 
 // The helper is this same program, running with the rights to carry the whole computer's traffic. It listens on a
 // local channel that only people signed in at this computer can open (on the Mac only the one who installed it), and
