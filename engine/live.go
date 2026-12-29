@@ -230,10 +230,10 @@ func StartLive(s Spec) (*Live, error) {
 			servers = append(servers, obj{"address": "https://1.1.1.1/dns-query", "domains": names, "skipFallback": true})
 		case WayBlock:
 		default: // through the same tunnel, so that the site is near where that comes out
-			// finalQuery: nobody else is asked, or the name would leave by another way while this tunnel is closed.
-			for i, d := range []string{"https://1.1.1.1/dns-query", "https://8.8.8.8/dns-query"} {
-				servers = append(servers, obj{"address": d, "domains": names, "skipFallback": true, "finalQuery": i == 1, "tag": "names-" + g.way})
-			}
+			// Where that comes out this server may be out of reach, in Iran for example. Then the main tunnel is asked, and nobody after
+			// it (finalQuery): the line's own servers would see the name.
+			servers = append(servers, obj{"address": "https://1.1.1.1/dns-query", "domains": names, "skipFallback": true, "timeoutMs": 2500, "tag": "names-" + g.way},
+				obj{"address": "https://1.1.1.1/dns-query", "domains": names, "skipFallback": true, "finalQuery": true})
 		}
 	}
 	for _, g := range addresses {

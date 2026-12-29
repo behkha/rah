@@ -75,7 +75,7 @@ it, or nowhere. Each way is a group. Add to it what should go there, or click an
   internet until it does, so that nothing turns up from another address. **Use the main tunnel** helps out for the time being,
   and **If a tunnel fails, use the main one** in the settings does so always.
 - An extra tunnel only runs while the main one is connected, and refuses HTTP/3, so that browsers take the quicker way at once.
-  Its sites are looked up through it. An app’s names are looked up like everything else.
+  Its sites are looked up through it, or through the main one where that gets no answer. An app’s names are looked up like everything else.
 - A tunnel that is removed leaves its apps and sites to the main one.
 
 - A site counts with everything under it: a rule for `example.com` holds for `mail.example.com` too, unless that has one of its
