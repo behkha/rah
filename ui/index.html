@@ -24,6 +24,7 @@
     <div class="look" id="look" hidden><span id="looktext"></span><div class="prog" id="prog"><i></i><i></i><i></i><i></i></div></div>
     <button class="cbtn" id="main"><span id="mainlabel"></span><span class="disc"><svg class="ic"><use id="mainicon" href="#pow-i"/></svg></span></button>
   </section>
+  <div class="tiles" id="tiles" hidden></div>
   <section class="lo">
     <dl class="facts" id="facts">
       <div><dd id="down"></dd><dt>down</dt></div>
@@ -95,29 +96,36 @@
 </main>
 
 <main id="rules" class="page sub" hidden>
-  <div class="head"><h2>Apps and sites</h2></div>
-  <p class="said" id="rulesaid"></p>
-  <div class="paths"><button class="sbtn" id="toapps">Add apps</button><button class="sbtn" id="tosites">Add sites</button></div>
+  <div class="head"><h2>Apps and sites</h2><span class="v"><button class="sbtn" id="newtunnel">New tunnel</button></span></div>
+  <p class="said" id="rulesaid" hidden></p>
   <div class="scroll list" id="rulelist"></div>
   <div class="blk" id="rest"></div>
 </main>
 
 <main id="apps" class="page sub" hidden>
-  <div class="head"><h2>Add apps</h2></div>
+  <div class="head"><h2 id="apphead"></h2></div>
   <input id="appfind" aria-label="Find an app" spellcheck="false" autocomplete="off" placeholder="Search, or type a program’s name">
   <div class="scroll list" id="applist"></div>
   <p class="said er" id="appsaid" role="status" hidden></p>
-  <div class="paths" id="appway" role="group" aria-label="What they do"></div>
   <button class="cbtn wide" id="doapps"></button>
 </main>
 
 <main id="sites" class="page sub" hidden>
-  <div class="head"><h2>Add sites</h2></div>
+  <div class="head"><h2 id="sitehead"></h2></div>
   <label for="places">Sites or addresses, one per line. A site counts with everything under it.</label>
   <textarea id="places" spellcheck="false" autocomplete="off" autocapitalize="off" placeholder="example.com&#10;10.0.0.0/8"></textarea>
   <div class="blk scroll" id="placed" hidden></div>
-  <div class="paths" id="siteway" role="group" aria-label="What they do"></div>
   <button class="cbtn wide" id="dosites" disabled></button>
+</main>
+
+<main id="tunnel" class="page sub" hidden>
+  <div class="head"><h2 id="tunhead"></h2></div>
+  <label for="tunname">Name</label><input id="tunname" maxlength="24" autocomplete="off" spellcheck="false" placeholder="Work">
+  <div class="row"><label class="by"><select aria-label="Group the configs"></select><svg class="ic"><use href="#chev-i"/></svg></label></div>
+  <div class="scroll list" id="tunticks"></div>
+  <p class="said er" id="tunsaid" role="status" hidden></p>
+  <button class="cbtn wide" id="dotunnel"></button>
+  <button class="tbtn" id="untunnel"></button>
 </main>
 
 <main id="net" class="page sub" hidden>

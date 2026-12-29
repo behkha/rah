@@ -70,8 +70,10 @@ type App struct {
 	pinging  *pinging        // nil when none is under way
 	phase    string
 	now      *Pick
-	covers   string // what the running connection covers: whole, browsers
-	port     int    // its local port for what the app itself asks for
+	covers   string               // what the running connection covers: whole, browsers
+	sides    map[string]sideShown // how its extra tunnels do, by way
+	lent     map[string]bool      // those that shall use the main one until they find a way
+	port     int                  // its local port for what the app itself asks for
 	note     *Note
 	progress *Progress
 	find     *finding

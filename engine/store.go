@@ -51,6 +51,8 @@ type data struct {
 	IranDirect bool                `json:"iranDirect"`
 	Rules      []Rule              `json:"rules,omitempty"`      // apps, sites and addresses with a way of their own
 	RestDirect bool                `json:"restDirect,omitempty"` // everything else skips the tunnel
+	Tunnels    []Extra             `json:"tunnels,omitempty"`    // beside the main one
+	Lend       bool                `json:"lend,omitempty"`       // one without a way through uses the main one
 	DNS        string              `json:"dns,omitempty"`        // "" automatic, "system", or addresses
 	Stay       bool                `json:"stay,omitempty"`       // do not change the config by itself
 	WasOn      bool                `json:"wasOn,omitempty"`

@@ -44,10 +44,12 @@ with ThreadPoolExecutor() as pool:
         'process == "mDNSResponder" AND (eventMessage CONTAINS "-byte query #" OR eventMessage CONTAINS "-byte response from")'))
 
 print(f"== {day} {first} to {last}\n== Rah's log")
+cards = set()  # what Rah's virtual card was called; up to 1.2.1 it had a high number and the log did not say it
 folder = os.environ.get("RAH_DATA") or os.path.expanduser("~/Library/Application Support/Rah")
 for f in ("rah.1.log", "rah.log"):
     try:
         for l in open(os.path.join(folder, f), errors="replace"):
+            cards.update(re.findall(r"the virtual card is (utun\d+)", l))
             if f"{day} {first}" <= l[:19] <= f"{day} {last}":
                 print("  " + l[11:].rstrip())
     except FileNotFoundError:
@@ -55,8 +57,8 @@ for f in ("rah.1.log", "rah.log"):
 
 print("== virtual card")
 for l in card:
-    m = re.search(r"(utun\d{2,})\S*:? (attached|detaching)", l)
-    if m:
+    m = re.search(r"(utun\d+)\S*:? (attached|detaching)", l)
+    if m and (m[1] in cards or len(m[1]) > 6):
         print("  " + l[:10], m[1], {"attached": "came", "detaching": "went"}[m[2]])
 
 print("== line")

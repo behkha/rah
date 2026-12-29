@@ -13,9 +13,9 @@ Pick the checks the change can break, cheapest first. A pass holds only for the 
 |---|---|
 | anything | 1 |
 | `measure.go`, `search.go`, `setup.go`, `outbound.go`, `link.go`, `scan.go` | 2 |
-| `app.go`, `keep.go`, `find.go`, `ping.go`, `update.go`, `config.go`, `api.go`, `store.go`, `log.go`, `rules.go` | 3 |
+| `app.go`, `keep.go`, `find.go`, `ping.go`, `update.go`, `config.go`, `api.go`, `store.go`, `log.go`, `rules.go`, `extra.go` | 3 |
 | `ui/` | 4 |
-| `live.go`, `udp.go`, `names*`, `helper*`, `sysproxy*`, `line*`, `update_*`, `rules.go`, `owner*`, `main.go`, `build/` | 5 on the Mac, 6 on Windows |
+| `live.go`, `udp.go`, `names*`, `helper*`, `sysproxy*`, `line*`, `update_*`, `rules.go`, `extra.go`, `owner*`, `main.go`, `build/` | 5 on the Mac, 6 on Windows |
 
 Before you start
 - The installed `/Applications/Rah.app` carries the owner's internet and usually this conversation as well. Never kill it.
@@ -42,7 +42,12 @@ LABDNS=google LAB=names /tmp/rah-lab configs.txt    # names as programs get them
 ```bash
 python3 build/test/flows.py
 ```
-About ten minutes. Every line must say PASS. Data races are counted; the known ones are all inside xray-core.
+About ten minutes. Every line must say PASS. After a change to `extra.go`, `live.go`, `rules.go` or `keep.go` also this one, two minutes, with two
+far ends of its own whose logs show which tunnel an app, a site and an address took, and what happens when one dies:
+```bash
+python3 build/test/tunnels.py
+```
+Data races are counted in both; the known ones are all inside xray-core.
 - On a weak line failures say nothing about the app. A far end on this computer takes the operator out of it:
 ```bash
 go build -tags lab -o /tmp/farend ./cmd/farend && mkdir -p /tmp/far && /tmp/farend /tmp/far &
@@ -104,6 +109,8 @@ A raised `helperVersion` makes the app ask for the Mac's password once: the owne
 - On, with the program `curl` blocked, over IPv6 too: `curl -6 -m 9 --resolve 'www.cloudflare.com:443:[2606:4700::6810:7b60]'
   https://www.cloudflare.com/cdn-cgi/trace` ends at once with nothing. Without the rule it shows the server's address, also when the
   server has no IPv6: it goes by the name. At first Rah's own look at the sockets found no app over IPv6.
+- On: the card has the lowest free number (`ifconfig -l`, "the virtual card is" in the log), also after off and on again. Firewall rules
+  expect that.
 - What finding the apps costs is in the log every five minutes: "apps looked for since", how many were not found and the longest
   look. On a busy Mac (M4, 740 programs, load 45 to 50, rules for five apps) a new connection waited 1 ms, with 120 at once 6 ms and 21
   at most. The longest look in five minutes took 12 and 66 ms, and of 5573 looks one found no app. While the core did the looking it was

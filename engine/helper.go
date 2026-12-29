@@ -12,10 +12,10 @@ import (
 )
 
 // Version is shown in the app.
-const Version = "1.2.1"
+const Version = "1.3.0"
 
 // helperVersion changes when the helper's own work changes. Only then is it installed again, which asks for permission.
-const helperVersion = "12"
+const helperVersion = "13"
 
 // The helper is this same program, running with the rights to carry the whole computer's traffic. It listens on a
 // local channel that only people signed in at this computer can open (on the Mac only the one who installed it), and
@@ -24,6 +24,7 @@ const helperVersion = "12"
 type request struct {
 	Cmd  string `json:"cmd"` // hello, begin, start, swap, stop
 	Spec *Spec  `json:"spec,omitempty"`
+	Way  string `json:"way,omitempty"` // which tunnel to swap, the main one when empty
 }
 
 type reply struct {
@@ -117,7 +118,7 @@ func serveHelper(l net.Listener) error {
 					if live == nil {
 						err = errors.New("not connected")
 					} else {
-						err = live.Swap(*q.Spec)
+						err = live.Swap(*q.Spec, q.Way)
 					}
 				case q.Cmd == "stop":
 					if live != nil {

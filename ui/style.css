@@ -56,6 +56,12 @@ button:disabled { opacity: .45; }
 .look:not([hidden]) + .cbtn { margin-top: 0; }
 .cbtn:not(:disabled):hover { background: color-mix(in oklab, var(--fc, var(--cm)) 86%, var(--fo, var(--ocm))); }
 .disc { width: 38px; height: 38px; border-radius: 50%; display: grid; place-items: center; background: var(--fo); color: var(--fc); }
+/* the extra tunnels, each in a field of its own under the big one */
+.field:has(+ .tiles:not([hidden])) { flex: 1.7 1 0; min-height: min-content; }
+.tiles { flex: 1 1 0; min-height: 56px; margin: 6px 10px 0; display: grid; grid-auto-rows: minmax(0, 1fr); gap: 6px; } .tiles.two { grid-template-columns: 1fr 1fr; } .tiles.rows { min-height: 100px; }
+.tiles .field { margin: 0; padding: 4px 22px; justify-content: center; text-align: start; } .tiles.two .field { padding: 4px 16px; }
+.tiles .t { flex: none; font-size: 34px; line-height: 1.2; font-weight: 450; letter-spacing: -.02em; } .tiles.two .t { font-size: 20px; letter-spacing: -.01em; }
+.tiles .u { flex: none; display: flex; align-items: center; gap: 8px; font-size: 15px; } .tiles.two .u { font-size: 13px; gap: 6px; } .tiles .t, .tiles .u span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .lo { flex: none; padding: 18px 20px 14px; display: grid; gap: 12px; }
 .facts { display: grid; grid-template-columns: repeat(3, 1fr); margin: 0; }
 .facts div { display: flex; flex-direction: column; }
@@ -106,6 +112,7 @@ label, .lab { color: var(--k2); }
 .set { display: flex; flex-direction: column; gap: 2px; flex: none; }
 .grp { position: sticky; top: -2px; z-index: 2; display: flex; align-items: center; gap: 8px; min-height: 44px; width: 100%; padding: 0 8px; border-radius: var(--rs); background: var(--g); font-size: 14px; }
 .grp:hover { background: var(--i); }
+.grp .dot { width: 10px; height: 10px; border-radius: 3px; background: var(--c); flex: none; }
 .grp .n { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .grp .q { color: var(--k2); white-space: nowrap; } .grp .v { font-size: 13px; }
 .grp .ic, .more .ic { transition: rotate .16s; } [aria-expanded=true] > .ic:last-child { rotate: 90deg; }
@@ -116,7 +123,7 @@ label, .lab { color: var(--k2); }
 .cf > .m { grid-column: span 3; color: var(--k2); } .list .cf.bare { grid-template-columns: 1fr auto; } .cf.bare > .m { grid-column: auto; }
 .cf.cur { background: var(--c); color: var(--o); } .cf.cur .m { color: inherit; }
 .how { margin: 0; padding: 2px 8px 6px; color: var(--k2); }
-.acts, .paths { display: flex; flex-wrap: wrap; gap: 8px; } .acts { padding: 4px 8px 12px; } .paths { flex: none; } #siteway { margin-top: auto; } .paths + .wide { margin-top: 0; }
+.acts { display: flex; flex-wrap: wrap; gap: 8px; } .acts { padding: 4px 8px 12px; } .adds { padding-top: 2px; }
 .more { display: flex; align-items: center; min-height: 44px; padding: 0 8px; color: var(--k2); width: 100%; border-radius: var(--rs); } .more .ic { margin-inline-start: auto; }
 .in { display: grid; gap: 2px; padding-inline-start: 32px; }
 label.cf { grid-template-columns: 20px 1fr auto; gap: 12px; color: inherit; } label.cf .q { color: var(--k2); font-size: 13px; }

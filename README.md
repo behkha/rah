@@ -64,7 +64,19 @@ Closing the window leaves the connection on. Rah stays in the menu bar on a Mac 
 
 ## Apps and sites
 
-**Apps and sites** in the settings sends an app, a site or an address its own way: through the tunnel, past it, or nowhere.
+**Apps and sites** in the settings sends an app, a site or an address its own way: through the tunnel, through another one, past
+it, or nowhere. Each way is a group. Add to it what should go there, or click an app or a site to move it to another group.
+
+- **New tunnel** makes one beside the main tunnel, up to four. Give it a name and tick its configs: on each network it uses the
+  best of them, by the results of the searches, and moves to the next when one dies. With one tick it always uses that one.
+  Configs you left out of the searches have no results and count last.
+  Two configs of the same server show sites the same address.
+- Every extra tunnel has a field of its own on the first page. When it finds no way through, its apps and sites have no
+  internet until it does, so that nothing turns up from another address. **Use the main tunnel** helps out for the time being,
+  and **If a tunnel fails, use the main one** in the settings does so always.
+- An extra tunnel only runs while the main one is connected, and refuses HTTP/3, so that browsers take the quicker way at once.
+  Its sites are looked up through it. An app’s names are looked up like everything else.
+- A tunnel that is removed leaves its apps and sites to the main one.
 
 - A site counts with everything under it: a rule for `example.com` holds for `mail.example.com` too, unless that has one of its
   own. Addresses can be ranges, like `10.8.0.0/16`.
@@ -90,7 +102,7 @@ Closing the window leaves the connection on. Rah stays in the menu bar on a Mac 
   measured through your configs, with test files from CacheFly, Google, kernel.org and Mozilla and uploads to Cloudflare.
   While it is connected it opens an empty page at Google every 15 seconds, and once a minute one at Google or Cloudflare,
   to see that the connection works. A ping opens that page at Google through each config. Once a day it asks GitHub for the
-  newest version of itself, through your config while it is connected.
+  newest version of itself, through your config while it is connected. Each extra tunnel is checked the same way every 15 seconds.
 - If the connection drops or a site stays dead, `rah.log` in the folder of your links (see [Remove it](#remove-it)) says what
   happened. It holds no links, keys, server addresses or visited sites, so you can send it to whoever helps you.
 - A config link works like a password. Never post one, not even in an issue here.
@@ -119,10 +131,11 @@ to the Trash. Your links stay in `~/Library/Application Support/Rah` until you d
   - `update*.go`: a newer version of the app, from the question to the installer.
   - `app.go`, `keep.go`, `live.go`: following the network, holding the connection to what the person wants, the tunnel.
   - `rules.go`, `owner*.go`: apps, sites and addresses with a way of their own, and which app a connection is from.
+  - `extra.go`: tunnels beside the main one, from the wish to the check whether pages come through.
   - `names*.go`, `sysproxy_*.go`, `store.go`, `api.go`: DNS, browsers only, saved results, what the window asks for.
   - `log.go`: what goes into the log, and what is taken out of it first.
-- `engine/helper*.go` the part that carries the whole computer's traffic. It runs with system rights, takes a link, an
-  address, a setup and the rules, and builds the core's config itself. Raise `helperVersion` when it changes.
+- `engine/helper*.go` the part that carries the whole computer's traffic. It runs with system rights, takes links,
+  addresses, setups and the rules, and builds the core's config itself. Raise `helperVersion` when it changes.
 - `ui/` the window: plain HTML, CSS and JavaScript, no build step.
 - `main.go` window, tray icon, start at login (Wails v3).
 - `cmd/icons` draws the logo in every size: `go run ./cmd/icons`.

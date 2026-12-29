@@ -65,6 +65,7 @@ function home() {
     again: ["warn", "Not connected yet", "Stop trying", "off", "disconnect"],
     off: ["off", "Not connected", "Connect", "pow", "connect"],
   }[state];
+  tiles();
   use("sticon", ic); text("status", words); text("mainlabel", label); use("mainicon", mic); $("main").dataset.do = cmd;
 
   const look = S.find && S.phase !== "connecting";
@@ -80,7 +81,9 @@ function home() {
   $("toconfigs").parentNode.hidden = none; $("facts").hidden = none; $("tophone").hidden = !w;
 
   const waits = S.want && (S.phase === "noline" || S.phase === "local");
+  const stuck = S.phase === "on" && S.tunnels.find(t => t.state === "waiting");
   const note = S.note
+    ?? (stuck ? { kind: "warn", text: `${stuck.name} ${stuck.configs.length ? "finds no way through here." : "has no configs left."}`, ...(stuck.configs.length ? { label: "Use the main tunnel", do: "borrow" } : { label: "Choose configs", do: "tunnel" }), key: stuck.way, fixed: true } : null)
     ?? (S.phase === "on" && S.whole && S.covers === "browsers" ? { kind: "warn", text: "Only browsers and similar apps are covered.", label: "Cover everything", do: "whole", fixed: true } : null)
     ?? (S.phase === "on" && S.covers === "whole" && S.other ? { kind: "warn", text: `${S.other} is on as well. Turn it off, or the two get in each other’s way.`, fixed: true } : null)
     ?? (waits ? { kind: "", text: "Connects by itself when the line is back.", label: "Don’t", do: "disconnect", fixed: true } : null);
@@ -88,7 +91,7 @@ function home() {
   if (note) {
     $("note").className = `note ${note.kind}`;
     text("notetext", note.text);
-    $("noteact").hidden = !note.do; text("noteact", note.label ?? ""); $("noteact").dataset.do = note.do ?? "";
+    $("noteact").hidden = !note.do; text("noteact", note.label ?? ""); $("noteact").dataset.do = note.do ?? ""; $("noteact").dataset.key = note.key ?? "";
     $("noteoff").hidden = !!note.fixed;
   }
   clearTimeout(noteTimer);
@@ -111,7 +114,7 @@ $("main").onclick = e => e.currentTarget.dataset.do === "add" ? go("add") : act(
 $("find").onclick = () => S.find ? act("stopfind") : toChoose();
 $("fewer").onclick = () => toChoose();
 $("noteoff").onclick = () => act("dismiss");
-$("noteact").onclick = e => { const d = e.currentTarget.dataset.do; d === "add" ? go("add") : d === "whole" ? act("whole", { on: true }) : act(d, { key: S.note?.key ?? "" }); };
+$("noteact").onclick = e => { const { do: d, key } = e.currentTarget.dataset; d === "add" ? go("add") : d === "tunnel" ? toTunnel(S.tunnels.find(t => t.way === key)) : d === "whole" ? act("whole", { on: true }) : act(d, { key }); };
 $("toconfigs").onclick = () => { bySub = false; tab = shown = ""; go("configs"); };
 $("tophone").onclick = () => phone(S.now.config, S.now.name);
 
@@ -122,7 +125,7 @@ try { way = localStorage.getItem("way"); } catch { }
 function sorted() { // what suits the list as long as nobody has picked. A single subscription is worth a tab, but not a tick
   if (bySub && page === "configs") return "sub"; // the way there was "Subscriptions" in the settings
   if (ways[way]) return way;
-  if (page === "choose" ? new Set(S.configs.map(c => c.sub ?? "")).size > 1 : S.subs.length) return "sub";
+  if (page !== "configs" ? new Set(S.configs.map(c => c.sub ?? "")).size > 1 : S.subs.length) return "sub";
   return S.configs.length <= few ? "none" : S.configs.filter(c => c.land).length * 2 > S.configs.length ? "land" : "kind";
 }
 function groups() {
@@ -132,7 +135,7 @@ function groups() {
     if (!all.has(k)) all.set(k, { name: k || "No country named", list: [] });
     all.get(k).list.push(c);
   }
-  const out = [...all].map(([k, g]) => ({ key: `${w} ${k}`, sub: w === "sub" ? k : "", ...g })).filter(g => g.list.length || g.sub && page !== "choose");
+  const out = [...all].map(([k, g]) => ({ key: `${w} ${k}`, sub: w === "sub" ? k : "", ...g })).filter(g => g.list.length || g.sub && page === "configs");
   return w === "sub" ? out : out.sort((a, b) => a.key.endsWith(" ") - b.key.endsWith(" ") || a.name.localeCompare(b.name));
 }
 for (const s of document.querySelectorAll(".by select")) {
@@ -268,15 +271,15 @@ function keep(box, draw) {
 $("toadd").onclick = () => go("add");
 $("ping").onclick = e => { const [, open] = tabs(); act(e.currentTarget.dataset.do, open.key === "all" ? {} : { keys: keys(open.list) }); };
 
-// ---- choosing what a search looks at ----
+// ---- ticking configs: what a search looks at, and what an extra tunnel uses ----
 let ticks = new Set();
 function toChoose() {
   if (S.configs.length < 2) return act("find");
   ticks = new Set(keys(S.configs.filter(c => c.chosen)));
   go("choose");
 }
-function choose() {
-  const sets = groups(), box = $("ticks"), on = S.configs.filter(c => ticks.has(c.key));
+function tickRows(box) {
+  const sets = groups();
   const tick = (list, cls) => {
     const n = list.filter(c => ticks.has(c.key)).length, l = el("label", cls), i = el("input", "tick");
     i.type = "checkbox"; i.checked = n === list.length; i.indeterminate = n > 0 && !i.checked;
@@ -295,13 +298,17 @@ function choose() {
     return section(key, el("div", "pair", l, f), ...(open ? [el("div", "in", ...g.list.map(line))] : []));
   };
   keep(box, () => box.replaceChildren(...(sets.length > 1 ? sets.map(group) : S.configs.map(line))));
+  showWay();
+}
+function choose() {
+  const on = S.configs.filter(c => ticks.has(c.key));
+  tickRows($("ticks"));
   const take = which => () => { ticks = new Set(keys(S.configs.filter(which))); draw(); };
   keep($("quick"), () => $("quick").replaceChildren(button("sbtn", "All", take(() => true)), ...(S.configs.some(answers) ? [button("sbtn", "Answered", take(answers))] : []), button("sbtn", "None", take(() => false))));
   const mins = Math.max(1, Math.round((S.takes[0] + S.takes[1] * on.length) / 60)), cur = S.configs.find(c => c.current);
   text("takes", !online() ? "There is no internet at the moment." : !on.length ? "Tick at least one." : `Takes about ${mins === 1 ? "a minute" : `${mins} minutes`}.${cur && !on.includes(cur) ? ` ${cur.name} runs along, to compare.` : ""}`);
   $("dofind").disabled = !on.length || !online();
   text("dofind", on.length === 1 ? "Test this one" : on.length ? `Find the best of ${on.length}` : "Find the best");
-  showWay();
 }
 $("dofind").onclick = () => { act("find", { keys: keys(S.configs.filter(c => ticks.has(c.key))) }); goBack(); };
 
@@ -382,7 +389,8 @@ function settings() {
   const out = [block("Connection",
     toggle("Cover the whole computer", S.whole, on => act("whole", { on })),
     toggle("Iranian sites skip the tunnel", S.iran, on => act("iran", { on })),
-    link("Apps and sites", S.rules.length === 1 ? "1 rule" : S.rules.length ? `${S.rules.length} rules` : "No rules", () => go("rules")),
+    link("Apps and sites", [many(S.tunnels.length, "tunnel"), many(S.rules.length, "rule")].filter(Boolean).join(", ") || "No rules", () => go("rules")),
+    ...(S.tunnels.length ? [toggle("If a tunnel fails, use the main one", S.lend, on => act("lend", { on }))] : []),
     ...(S.subs.length ? [link("Subscriptions", S.subs.length, () => { bySub = true; tab = shown = ""; go("configs"); })] : []),
     ...(S.whole ? [link("DNS", dnsName(S.dns), () => { dnsPick = ownText(S.dns) ? "own" : S.dns; $("dnsown").value = ownText(S.dns); said(""); go("dns"); })] : []),
     toggle("Move to a better config by itself", S.move, on => act("move", { on })),
@@ -400,43 +408,54 @@ function settings() {
   out.push(block("Updates", toggle("Look for new versions", S.look, on => act("updates", { on })), S.update ? link(`Rah ${S.update.version}`, { out: "Get it", loading: `${part100(S.update)}%`, ready: "Ready" }[S.update.state], () => go("update")) : now));
   keep($("sets"), () => $("sets").replaceChildren(...out));
 }
-// ---- apps, sites and addresses with a way of their own ----
-const paths = { tunnel: ["Use the tunnel", "Uses the tunnel"], direct: ["Skip the tunnel", "Skips the tunnel"], block: ["Block", "Blocked"] };
+// ---- apps, sites and addresses with a way of their own, in groups by that way ----
+const colours = { tunnel2: "#4C5FD5", tunnel3: "#B4457A", tunnel4: "#1F7A74", tunnel5: "#8A5A1E" }; // white text reads on each
+const many = (n, what) => n ? `${n} ${what}${n > 1 ? "s" : ""}` : "";
 let ruleOpen = "", path = "", found = [], marked = new Map(), placeTimer = 0;
-const usesTunnel = () => S.rules.some(r => r.way === "tunnel");
+const isTunnel = way => way.startsWith("tunnel"), usesTunnel = () => S.rules.some(r => isTunnel(r.way));
 const ruleKey = r => `${r.kind} ${r.name.toLowerCase()}`;
-const pills = (on, run) => Object.entries(paths).map(([k, [words]]) => { const b = button("sbtn", words, () => run(k)); b.setAttribute("aria-pressed", k === on); return b; });
-const choosePath = id => keep($(id), () => $(id).replaceChildren(...pills(path, k => { path = k; draw(); })));
+const goals = () => [["tunnel", "Main tunnel", "Main tunnel"], ...S.tunnels.map(t => [t.way, t.name, t.name]), ["direct", "Skips the tunnel", "Skip the tunnel"], ["block", "Blocked", "Block"]].map(([way, name, verb]) => ({ way, name, verb }));
+const goal = way => goals().find(g => g.way === way);
 function rules() {
-  text("rulesaid", !S.whole ? "Only browsers and similar apps are covered now. Other apps skip the tunnel, whatever you choose here."
-    : S.rest && !usesTunnel() ? "Nothing uses the tunnel now. Add the apps and sites that should."
-    : S.rules.length ? "A rule for a site or an address counts before one for an app."
-    : `Everything${S.iran ? " but Iranian sites" : ""} uses the tunnel. An app, a site or an address can go another way.`);
-  const box = $("rulelist");
-  keep(box, () => box.replaceChildren(...S.rules.flatMap(r => {
-    const key = ruleKey(r), open = ruleOpen === key, b = button("cf bare", "", () => { ruleOpen = open ? "" : key; draw(); }), give = way => act("rules", { rules: [r], way });
-    b.setAttribute("aria-expanded", open); b.append(el("span", "n", r.title), el("span", "m", paths[r.way][1]));
-    return open ? [b, el("div", "acts", ...pills(r.way, give), button("sbtn", "Remove", () => { ruleOpen = ""; give(""); }))] : [b];
+  const said = !S.whole ? "Only browsers and similar apps are covered now. Other apps skip the tunnel, whatever you choose here."
+    : S.rest && !usesTunnel() ? "Nothing uses the tunnel now. Add the apps and sites that should." : "";
+  text("rulesaid", said); $("rulesaid").hidden = !said;
+  const box = $("rulelist"), all = goals();
+  const line = r => {
+    const key = ruleKey(r), open = ruleOpen === key, b = button("cf bare", "", () => { ruleOpen = open ? "" : key; draw(); }), give = way => { ruleOpen = ""; act("rules", { rules: [r], way }); };
+    b.setAttribute("aria-expanded", open); b.append(el("span", "n", r.title));
+    return open ? [b, el("div", "acts", ...all.filter(g => g.way !== r.way).map(g => button("sbtn", g.verb, () => give(g.way))), button("sbtn", "Remove", () => give("")))] : [b];
+  };
+  keep(box, () => box.replaceChildren(...all.map(g => {
+    const list = S.rules.filter(r => r.way === g.way), t = S.tunnels.find(t => t.way === g.way), key = `goes ${g.way}`;
+    const open = isOpen(key, t ? !list.length || S.rules.length <= few : list.length > 0 && S.rules.length <= few), h = button("grp", "", () => fold(box, key, open));
+    if (t) { const d = el("span", "dot"); d.style.setProperty("--c", colours[t.way]); h.append(d); }
+    const rest = g.way === (S.rest ? "direct" : "tunnel"), name = t && S.configs.find(c => c.key === t.configs[0])?.name;
+    h.append(el("span", "n", g.name), el("span", "v", t ? (t.configs.length > 1 ? `Best of ${t.configs.length}` : name ?? "No configs left") : rest ? "Everything else" : list.length || ""), icon("chev"));
+    h.setAttribute("aria-expanded", open);
+    if (!open) return section(key, h);
+    return section(key, h, ...(t ? [el("div", "acts", button("sbtn", "Change configs", () => toTunnel(t)))] : []), ...list.flatMap(line),
+      el("div", "acts adds", button("sbtn", "Add apps", () => toApps(g.way)), button("sbtn", "Add sites", () => { path = g.way; go("sites"); })));
   })));
+  $("newtunnel").hidden = S.tunnels.length >= Object.keys(colours).length || !S.configs.length;
   keep($("rest"), () => $("rest").replaceChildren(toggle("Everything else skips the tunnel", S.rest, on => act("rest", { on }))));
 }
-function toAdd(to) { path = S.rest ? "tunnel" : "direct"; go(to); } // what is worth a rule goes another way than the rest
-$("toapps").onclick = async () => {
-  marked = new Map(); $("appfind").value = ""; $("appsaid").hidden = true; toAdd("apps");
+const headline = (id, what) => { const g = goal(path); if (!g) return go("rules"); text(id, `${what}: ${g.name}`); };
+async function toApps(way) {
+  path = way; marked = new Map(); $("appfind").value = ""; $("appsaid").hidden = true; go("apps");
   found = (await call("/api/do", { do: "apps" })).apps ?? []; draw();
-};
-$("tosites").onclick = () => toAdd("sites");
+}
 function apps() {
+  headline("apphead", "Add apps");
   const typed = $("appfind").value.trim(), low = typed.toLowerCase(), names = a => [a.title, a.name].map(n => n.toLowerCase()), box = $("applist");
   const line = (a, words = a.title) => {
     const key = ruleKey(a), l = el("label", "cf"), i = el("input", "tick"), has = S.rules.find(r => ruleKey(r) === key);
     i.type = "checkbox"; i.checked = marked.has(key); i.onchange = () => { i.checked ? marked.set(key, a) : marked.delete(key); draw(); };
-    l.append(i, el("span", "n", words), el("span", "q", has ? paths[has.way][1] : "")); return l;
+    l.append(i, el("span", "n", words), el("span", "q", has ? goal(has.way)?.name ?? "" : "")); return l;
   };
   const rows = found.filter(a => names(a).some(n => n.includes(low))).map(a => line(a));
   if (typed && !found.some(a => names(a).includes(low))) rows.push(line({ kind: "app", name: typed, title: "" }, `A program named “${typed}”`));
   keep(box, () => box.replaceChildren(...rows));
-  choosePath("appway");
   $("doapps").disabled = !marked.size; text("doapps", marked.size > 1 ? `Add ${marked.size} apps` : "Add");
 }
 $("appfind").oninput = () => draw();
@@ -445,7 +464,7 @@ $("doapps").onclick = async () => {
   if (!r.error) return goBack();
   text("appsaid", r.error); $("appsaid").hidden = false;
 };
-const sites = () => choosePath("siteway");
+const sites = () => headline("sitehead", "Add sites");
 $("places").oninput = () => { clearTimeout(placeTimer); placeTimer = setTimeout(checkPlaces, 150); };
 async function checkPlaces() {
   const r = await call("/api/do", { do: "places", text: $("places").value }), rows = [];
@@ -460,6 +479,45 @@ $("dosites").onclick = async () => {
   if (r.error) return $("placed").replaceChildren(told("er", "warn", r.error));
   $("places").value = ""; goBack();
 };
+
+// ---- extra tunnels ----
+let tunWay = ""; // the one the page is about, empty for a new one
+const asks = () => sure === "tunnel" && !!tunWay;
+function toTunnel(t) {
+  tunWay = t?.way ?? ""; sure = ""; ticks = new Set(t?.configs ?? []);
+  $("tunname").value = t?.name ?? ""; $("tunsaid").hidden = true; go("tunnel");
+}
+$("newtunnel").onclick = () => toTunnel();
+function tunnel() {
+  const t = S.tunnels.find(t => t.way === tunWay), on = S.configs.filter(c => ticks.has(c.key)), n = S.rules.filter(r => r.way === tunWay).length;
+  text("tunhead", t ? t.name : "New tunnel");
+  tickRows($("tunticks"));
+  $("dotunnel").disabled = !on.length; text("dotunnel", on.length > 1 ? `Use the best of ${on.length}` : on.length ? `Use ${on[0].name}` : "Choose its configs");
+  $("untunnel").hidden = !t; text("untunnel", !asks() ? "Remove this tunnel" : n ? `Remove it? The main tunnel takes its ${many(n, "rule")}.` : "Remove it?"); $("untunnel").classList.toggle("sure", asks());
+}
+$("dotunnel").onclick = async () => {
+  const r = await act("tunnel", { key: tunWay, name: $("tunname").value, keys: keys(S.configs.filter(c => ticks.has(c.key))) });
+  if (r.error) { text("tunsaid", r.error); $("tunsaid").hidden = false; return; }
+  await refresh(); goBack();
+};
+$("untunnel").onclick = async e => {
+  if (!asks()) { sure = "tunnel"; return draw(); }
+  if (e.detail > 1) return; // the second half of a double click
+  sure = ""; await act("untunnel", { key: tunWay }); await refresh(); goBack();
+};
+// Each has a field of its own under the big one on the first page.
+function tiles() {
+  const box = $("tiles"), list = S.tunnels, n = list.length;
+  box.hidden = !n || !S.configs.length; box.className = `tiles${n > 1 ? " two" : ""}${n > 2 ? " rows" : ""}`;
+  if (box.children.length !== n) box.replaceChildren(...list.map(() => { const b = el("button"); b.append(el("span", "t"), el("span", "u")); return b; }));
+  list.forEach((t, i) => {
+    const b = box.children[i], [cls, ic, words] = { on: ["on", "ok", t.config ?? "Connected"], trying: ["try", "dots", "Connecting"], waiting: ["down", "warn", "No way through"], main: ["try", "ok", "Uses the main tunnel"], off: ["", "off", "Not connected"] }[t.state];
+    b.className = `field ${cls}`; b.style.setProperty("--c", colours[t.way]); b.style.setProperty("--o", "#fff");
+    b.onclick = () => { folds.set(`goes ${t.way}`, true); go("rules"); };
+    if (b.dataset.v === ic + t.name + words) return;
+    b.dataset.v = ic + t.name + words; b.firstChild.textContent = t.name; b.lastChild.replaceChildren(icon(ic), el("span", "", words));
+  });
+}
 
 // ---- DNS ----
 const servers = [["", "Automatic"], ["system", "This computer’s own"], ["1.1.1.1", "Cloudflare"], ["8.8.8.8", "Google"], ["9.9.9.9", "Quad9"], ["own", "My own"]];
@@ -505,7 +563,7 @@ function go(to, clean) {
   if (to === "settings") looked = ""; if (to === "update") handing = "";
   document.body.classList.toggle("sub-open", to !== "home");
   if (to === "add") { check(); $("links").focus(); }
-  if (to === "rules") ruleOpen = ""; if (to === "apps") $("appfind").focus(); if (to === "sites") { checkPlaces(); $("places").focus(); }
+  if (to === "rules") ruleOpen = ""; if (to === "tunnel" && !tunWay) $("tunname").focus(); if (to === "apps") $("appfind").focus(); if (to === "sites") { checkPlaces(); $("places").focus(); }
   draw();
 }
 function goBack() { const to = back.pop() ?? "home"; page = ""; go(to); back.pop(); }
@@ -519,7 +577,7 @@ addEventListener("keydown", e => {
 $("min").onclick = () => call("/api/window", { text: "min" });
 $("close").onclick = () => call("/api/window", { text: "close" });
 
-function draw() { if (S) ({ home, configs, choose, settings, dns, update, rules, apps, sites }[page] ?? (() => { }))(); }
+function draw() { if (S) ({ home, configs, choose, settings, dns, update, rules, apps, sites, tunnel }[page] ?? (() => { }))(); }
 let last = "", busy = false;
 async function refresh() {
   if (busy || document.hidden && S) return;

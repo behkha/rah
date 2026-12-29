@@ -30,6 +30,7 @@ type conn struct {
 	live   *Live       // running in this program, for browsers only
 	helper *helperLink // or in the helper, for the whole computer
 	undo   func()
+	sides  map[string]*side // the extra tunnels, by way
 
 	key    string // the network, line and wishes it was made for
 	lineNo int
@@ -76,8 +77,8 @@ func (a *App) step(ctx context.Context, c *conn) time.Duration {
 		return idle // the look at the new line ends with a nudge
 	case !want || !usable:
 		c.down()
-		c.fails = 0
-		a.set(func() { a.covers = ""; a.phase = a.rest(); a.now = a.standing() })
+		c.fails, c.sides = 0, nil
+		a.set(func() { a.covers, a.sides, a.lent = "", nil, nil; a.phase = a.rest(); a.now = a.standing() })
 		return idle
 	case count == 0:
 		c.down()
@@ -90,13 +91,22 @@ func (a *App) step(ctx context.Context, c *conn) time.Duration {
 		if c.key != key {
 			c.fails = 0
 		}
+		if c.key != key || c.lineNo != lineNo { // what was found there says nothing here
+			c.sides = nil
+			a.set(func() { a.sides, a.lent = nil, nil })
+		}
 		c.key, c.lineNo, c.redo = key, lineNo, redo
-		return a.establish(ctx, c)
+		wait := a.establish(ctx, c)
+		a.tend(ctx, c, false)
+		return wait
 	case offer != nil && offer.key == key && offer.lineNo == lineNo:
 		a.improve(ctx, c, offer)
+		a.tend(ctx, c, true)
 		return healthEvery
 	}
-	return a.health(ctx, c)
+	wait := a.health(ctx, c)
+	a.tend(ctx, c, false)
+	return wait
 }
 
 // establish gets the computer connected on c's network, by what is remembered or by a search.
@@ -472,10 +482,14 @@ func (a *App) bring(ctx context.Context, c *conn, p Pick) error {
 	a.mu.Unlock()
 	s := Spec{Link: r.Link.Raw, Front: r.Front, Addr: r.addr(), Setup: r.Setup, ECH: r.ECH, Iface: line.Iface}
 	choice, last := "", 0
+	var tunnels []Extra
 	a.store.read(func(d *data) {
 		s.Whole, s.IranDirect, choice, last = !d.Browsers && !declined, d.IranDirect, d.DNS, d.Port
-		s.RestDirect = d.RestDirect
+		s.RestDirect, tunnels = d.RestDirect, slices.Clone(d.Tunnels)
 		for _, r := range d.Rules {
+			if slices.Contains(extraWays, r.Way) && !slices.ContainsFunc(tunnels, func(t Extra) bool { return t.Way == r.Way }) {
+				continue
+			}
 			if r, err := r.tidied(); err == nil { // the file may be another version's: a rule less is better than no connection
 				r.Title = ""
 				s.Rules = append(s.Rules, r)
@@ -489,12 +503,21 @@ func (a *App) bring(ctx context.Context, c *conn, p Pick) error {
 			s.LineDNS = near[:min(2, len(near))]
 		}
 	}
+	c.arrange(tunnels)
 	if c.up {
+		s.Extra = c.extras()
 		s.Port, s.Own = c.spec.Port, c.spec.Own
 		err := errors.New("more than the route changes")
 		if s.sameFrame(c.spec) {
 			if err = c.swap(ctx, s); err == nil {
 				note("on %s: route exchanged in %.1f s", a.words(p), time.Since(t0).Seconds())
+				for _, way := range c.order() { // those that borrow it move along. Where that fails tend sees it and tries again
+					if x := c.sides[way]; x.lent {
+						if err := c.turn(ctx, x, s.main(way, x.exit.Own)); err != nil {
+							note("%s: could not follow the main tunnel: %v", way, err)
+						}
+					}
+				}
 				a.settle(c, p)
 				return nil
 			}
@@ -511,6 +534,15 @@ func (a *App) bring(ctx context.Context, c *conn, p Pick) error {
 		a.store.change(func(d *data) { d.Port = s.Port })
 	}
 	s.Own = anyPort(s.Port)
+	taken := []int{s.Port, s.Own}
+	for _, way := range c.order() {
+		x := c.sides[way]
+		x.exit.Own = anyPort(taken...)
+		if taken = append(taken, x.exit.Own); x.lent {
+			x.exit = s.main(way, x.exit.Own)
+		}
+	}
+	s.Extra = c.extras()
 	if err := a.start(ctx, c, &s); err != nil {
 		note("%s did not start: %v", a.words(p), err)
 		c.down()
@@ -522,8 +554,8 @@ func (a *App) bring(ctx context.Context, c *conn, p Pick) error {
 		c.down()
 		return err
 	}
-	note("on %s: up in %.1f s, whole computer %v, local port %d, %d name servers of the person's own choice, %d rules, the rest direct %v",
-		a.words(p), time.Since(t0).Seconds(), s.Whole, s.Port, len(s.DNS), len(s.Rules), s.RestDirect)
+	note("on %s: up in %.1f s, whole computer %v, local port %d, %d name servers of the person's own choice, %d rules, the rest direct %v, %d extra tunnels",
+		a.words(p), time.Since(t0).Seconds(), s.Whole, s.Port, len(s.DNS), len(s.Rules), s.RestDirect, len(s.Extra))
 	a.settle(c, p)
 	return nil
 }
@@ -632,16 +664,26 @@ var installing struct {
 	err  error
 }
 
-func (c *conn) swap(ctx context.Context, s Spec) error {
-	var err error
+// exchange has whoever runs the core move one tunnel to the route s has for it, the main one when way is empty.
+// Once asked for it is seen through: to stop waiting for the helper closes the channel, and that ends the whole connection.
+func (c *conn) exchange(ctx context.Context, s Spec, way string) (err error) {
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
+	ctx = context.WithoutCancel(ctx)
 	switch {
 	case c.helper != nil:
-		_, err = c.helper.ask(ctx, request{Cmd: "swap", Spec: &s}, 10*time.Second)
+		_, err = c.helper.ask(ctx, request{Cmd: "swap", Spec: &s, Way: way}, 10*time.Second)
 	case c.live != nil:
-		err = c.live.Swap(s)
+		err = c.live.Swap(s, way)
 	default:
 		err = errors.New("not connected")
 	}
+	return err
+}
+
+func (c *conn) swap(ctx context.Context, s Spec) error {
+	err := c.exchange(ctx, s, "")
 	if err == nil {
 		c.spec = s
 		err = c.verify(ctx)
@@ -704,12 +746,12 @@ func freePort(last int) int {
 	return 21080
 }
 
-// anyPort is a free one besides that one, 0 when there is none. Nobody has to know it, so it can be another one each time.
-func anyPort(not int) int {
+// anyPort is a free one besides those, 0 when there is none. Nobody has to know it, so it can be another one each time.
+func anyPort(not ...int) int {
 	for range 5 {
 		if l, err := net.Listen("tcp", "127.0.0.1:0"); err == nil {
 			l.Close()
-			if p := l.Addr().(*net.TCPAddr).Port; p != not {
+			if p := l.Addr().(*net.TCPAddr).Port; !slices.Contains(not, p) {
 				return p
 			}
 		}

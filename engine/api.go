@@ -34,8 +34,10 @@ type View struct {
 	Pinned   bool       `json:"pinned"`
 	Whole    bool       `json:"whole"`
 	Iran     bool       `json:"iran"`
-	Rules    []Rule     `json:"rules"` // apps, sites and addresses with a way of their own
-	Rest     bool       `json:"rest"`  // everything else skips the tunnel
+	Rules    []Rule     `json:"rules"`   // apps, sites and addresses with a way of their own
+	Rest     bool       `json:"rest"`    // everything else skips the tunnel
+	Tunnels  []TunView  `json:"tunnels"` // beside the main one
+	Lend     bool       `json:"lend"`    // one without a way through uses the main one
 	Move     bool       `json:"move"`
 	DNS      string     `json:"dns"`
 	OwnDNS   []string   `json:"ownDns"` // the computer's own name servers
@@ -45,6 +47,14 @@ type View struct {
 	Update   *UpdView   `json:"update"`          // a newer version of the app
 	Look     bool       `json:"look"`            // it looks for one by itself
 	Other    string     `json:"other,omitempty"` // another VPN that is on
+}
+
+type TunView struct {
+	Way     string   `json:"way"`
+	Name    string   `json:"name"`
+	Configs []string `json:"configs"`
+	State   string   `json:"state"`            // on, trying, waiting, main; off while there is no connection
+	Config  string   `json:"config,omitempty"` // the name of the one in use
 }
 
 type SubView struct {
@@ -105,7 +115,7 @@ type ConfView struct {
 func (a *App) State() View {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	v := View{N: a.version, Version: Version, Phase: a.phase, Want: a.want, Covers: a.covers, Find: a.progress, Note: a.note, Configs: []ConfView{}, Networks: []NetView{}, Subs: []SubView{}, Rules: []Rule{}, Other: a.other, OwnDNS: a.ownDNS, Takes: searchTakes}
+	v := View{N: a.version, Version: Version, Phase: a.phase, Want: a.want, Covers: a.covers, Find: a.progress, Note: a.note, Configs: []ConfView{}, Networks: []NetView{}, Subs: []SubView{}, Rules: []Rule{}, Tunnels: []TunView{}, Other: a.other, OwnDNS: a.ownDNS, Takes: searchTakes}
 	if a.haveLine {
 		v.Line = a.line.Kind
 	}
@@ -119,6 +129,16 @@ func (a *App) State() View {
 		for _, r := range d.Rules {
 			r.Title = r.label()
 			v.Rules = append(v.Rules, r)
+		}
+		v.Lend = d.Lend
+		for _, t := range d.Tunnels {
+			x := TunView{Way: t.Way, Name: t.Name, Configs: slices.DeleteFunc(slices.Clone(t.Configs), func(k string) bool { return a.config(k) == nil }), State: Off}
+			if s := a.sides[t.Way]; a.phase == On {
+				if x.State = first(s.state, SideTrying); a.config(s.config) != nil {
+					x.Config = a.config(s.config).Name
+				}
+			}
+			v.Tunnels = append(v.Tunnels, x)
 		}
 		if r := d.Release; r != nil && newer(r.Version, Version) {
 			state := "out"
@@ -257,13 +277,13 @@ func (a *App) Do(ctx context.Context, q Ask) (r Answer) {
 	}
 	a.mu.Unlock()
 	switch {
-	case q.Do == "whole" || q.Do == "iran" || q.Do == "rest" || q.Do == "move" || q.Do == "updates":
+	case q.Do == "whole" || q.Do == "iran" || q.Do == "rest" || q.Do == "lend" || q.Do == "move" || q.Do == "updates":
 		about = map[bool]string{true: " on", false: " off"}[q.On]
 	case len(q.Keys) > 0:
 		about = fmt.Sprintf(" with %d configs", len(q.Keys))
 	}
 	switch q.Do {
-	case "whole", "iran", "rest", "move", "find", "stopfind", "all", "ping", "endping", "add", "remove", "removesub", "use", "best", "dns", "forget", "updates", "look", "fetch", "stopfetch":
+	case "whole", "iran", "rest", "lend", "borrow", "move", "find", "stopfind", "all", "ping", "endping", "add", "remove", "removesub", "use", "best", "dns", "forget", "updates", "look", "fetch", "stopfetch":
 		note("asked for %s%s", q.Do, about)
 	}
 	switch q.Do {
@@ -327,6 +347,22 @@ func (a *App) Do(ctx context.Context, q Ask) (r Answer) {
 	case "rest":
 		a.store.change(func(d *data) { d.RestDirect = q.On })
 		a.remake(func() {})
+	case "tunnel": // makes one, or changes the one with that key
+		way, err := a.SetTunnel(q.Key, q.Name, q.Keys)
+		if err != nil {
+			return fail(err)
+		}
+		return Answer{Text: way}
+	case "untunnel":
+		if err := a.RemoveTunnel(q.Key); err != nil {
+			return fail(err)
+		}
+	case "borrow":
+		a.Borrow(q.Key)
+	case "lend":
+		a.store.change(func(d *data) { d.Lend = q.On })
+		a.set(func() { a.lent = nil })
+		a.nudge()
 	case "rules": // a way for some apps, sites and addresses, and for those in a text. None takes theirs away
 		list, _ := places(q.Text)
 		if err := a.SetRules(append(q.Rules, list...), q.Way); err != nil {
@@ -587,7 +623,13 @@ func (a *App) dropped(keys map[string]bool) {
 		}
 	}
 	a.mu.Unlock()
+	fewer := false
 	a.store.change(func(d *data) {
+		d.Tunnels = slices.Clone(d.Tunnels)
+		for i, t := range d.Tunnels {
+			d.Tunnels[i].Configs = slices.DeleteFunc(slices.Clone(t.Configs), func(k string) bool { return keys[k] })
+			fewer = fewer || len(d.Tunnels[i].Configs) < len(t.Configs)
+		}
 		for _, n := range d.Networks {
 			n.Picks = slices.DeleteFunc(n.Picks, func(p Pick) bool { return keys[p.Config] })
 			if keys[n.Pinned] {
@@ -600,6 +642,8 @@ func (a *App) dropped(keys map[string]bool) {
 	}
 	if renew {
 		a.remake(func() {})
+	} else if fewer { // a tunnel that uses one of them lets go of it
+		a.nudge()
 	}
 }
 

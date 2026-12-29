@@ -100,7 +100,7 @@ func (o *owners) of(path string) string {
 // signed gives a flow the user by whom the rules know its app.
 func (d ownWay) signed(ctx context.Context, to xnet.Destination) context.Context {
 	in := session.InboundFromContext(ctx)
-	if d.apps == nil || in == nil || in.Tag == ownTag || to.Port == 53 { // lookups are the system's, whoever wants to know
+	if d.apps == nil || in == nil || strings.HasPrefix(in.Tag, ownTag) || to.Port == 53 { // lookups are the system's, whoever wants to know
 		return ctx
 	}
 	own := *in // the branches of a flow share the other one

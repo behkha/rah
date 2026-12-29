@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strconv"
 
 	"github.com/xtls/xray-core/core"
 	"github.com/xtls/xray-core/infra/conf/serial"
@@ -22,7 +23,10 @@ import (
 type obj = map[string]any
 
 func main() {
-	dir := os.Args[1]
+	dir, up := os.Args[1], 0
+	if len(os.Args) > 2 { // a second one beside the first: this much higher ports
+		up, _ = strconv.Atoi(os.Args[2])
+	}
 	line, err := engine.CurrentLine()
 	if err != nil {
 		panic(err)
@@ -38,9 +42,9 @@ func main() {
 	cfg := obj{
 		"log": obj{"access": filepath.Join(dir, "farend.log"), "loglevel": "warning"},
 		"inbounds": []obj{
-			in(18443, obj{"network": "raw"}),
-			in(18080, obj{"network": "ws", "wsSettings": obj{"path": "/try"}}),
-			in(18090, obj{"network": "xhttp", "xhttpSettings": obj{"path": "/x", "mode": "auto"}}),
+			in(18443+up, obj{"network": "raw"}),
+			in(18080+up, obj{"network": "ws", "wsSettings": obj{"path": "/try"}}),
+			in(18090+up, obj{"network": "xhttp", "xhttpSettings": obj{"path": "/x", "mode": "auto"}}),
 		},
 		// Bound to the real network card, or its own traffic would enter the tunnel it is the far end of.
 		"outbounds": []obj{{"protocol": "freedom", "settings": obj{"domainStrategy": "UseIPv4"}, "streamSettings": obj{"sockopt": obj{"interface": line.Iface}}}},
@@ -58,8 +62,8 @@ func main() {
 	if err := inst.Start(); err != nil {
 		panic(err)
 	}
-	links := fmt.Sprintf("vless://%s@%s:18443?type=tcp&security=none#try tcp\nvless://%s@%s:18080?type=ws&path=%%2Ftry&security=none#try ws\nvless://%s@%s:18090?type=xhttp&path=%%2Fx&security=none#try xhttp\nvless://%s@%s:18999?type=tcp&security=none#try dead\n",
-		id, line.IP, id, line.IP, id, line.IP, id, line.IP)
+	links := fmt.Sprintf("vless://%s@%s:%d?type=tcp&security=none#try tcp\nvless://%s@%s:%d?type=ws&path=%%2Ftry&security=none#try ws\nvless://%s@%s:%d?type=xhttp&path=%%2Fx&security=none#try xhttp\nvless://%s@%s:%d?type=tcp&security=none#try dead\n",
+		id, line.IP, 18443+up, id, line.IP, 18080+up, id, line.IP, 18090+up, id, line.IP, 18999+up)
 	if err := os.WriteFile(filepath.Join(dir, "configs.txt"), []byte(links), 0o600); err != nil {
 		panic(err)
 	}

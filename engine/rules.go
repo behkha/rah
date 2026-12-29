@@ -28,7 +28,8 @@ const (
 )
 
 // exits are the core's outbounds for the ways.
-var exits = map[string]string{WayTunnel: "proxy", WayDirect: "direct", WayBlock: "block"}
+var exits = map[string]string{WayTunnel: "proxy", WayDirect: "direct", WayBlock: "block",
+	"tunnel2": "proxy2", "tunnel3": "proxy3", "tunnel4": "proxy4", "tunnel5": "proxy5"} // see extraWays
 
 // Rule gives an app, a site or a range of addresses a way of its own. Each has one at most, so nobody has to put them in order:
 // StartLive lets the one decide that says the most about where something goes.
@@ -230,7 +231,7 @@ func (s Spec) rest() string {
 	return WayTunnel
 }
 
-// tunnels says whether a site goes through the tunnel for an app without a rule.
+// tunnels says whether a site goes through the main tunnel for an app without a rule.
 func (s Spec) tunnels(site string) bool {
 	for _, g := range narrowFirst(s.Rules, RuleSite) {
 		if slices.ContainsFunc(g.names, func(n string) bool { return site == n || strings.HasSuffix(site, "."+n) }) {
@@ -256,6 +257,10 @@ func (a *App) SetRules(list []Rule, way string) (err error) {
 	}
 	changed, count := false, 0
 	saved := a.store.change(func(d *data) {
+		if slices.Contains(extraWays, way) && !slices.ContainsFunc(d.Tunnels, func(t Extra) bool { return t.Way == way }) {
+			err = errors.New("this tunnel is gone")
+			return
+		}
 		next := slices.DeleteFunc(slices.Clone(d.Rules), func(r Rule) bool { return slices.ContainsFunc(list, r.same) })
 		for _, r := range list {
 			if way != "" && !slices.ContainsFunc(next, r.same) {

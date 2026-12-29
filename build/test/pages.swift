@@ -21,6 +21,8 @@ return `${m.id}: room ${Math.round(innerHeight - low)} under ${by}, wide [${wide
 """
 func press(_ q: String) -> String { "document.querySelector('\(q)').click()" }
 func row(_ words: String) -> String { "[...document.querySelectorAll('#sets .row')].find(r => r.textContent.includes('\(words)')).click()" }
+// Needs an extra tunnel, or the first group open.
+func group(_ words: String) -> String { "[...document.querySelectorAll('#rulelist .sbtn')].find(b => b.textContent === '\(words)')?.click()" }
 // What to do, then the name of the picture to take, if any.
 let steps: [(String, String?)] = [
   ("", "home"),
@@ -34,7 +36,8 @@ let steps: [(String, String?)] = [
   ("[...document.querySelectorAll('#sets section')].find(s => s.textContent.startsWith('Networks')).querySelector('.row').click()", "network"), (press("#back"), nil),
   ("document.querySelector('#toupdate').click()", "update"), (press("#back"), nil),
   (row("Apps and sites"), nil), ("document.querySelector('#rulelist .cf')?.click()", "rules"),
-  (press("#toapps"), "apps"), (press("#back"), nil), (press("#tosites"), "sites"), (press("#back"), nil), (press("#back"), nil),
+  (group("Add apps"), "apps"), (press("#back"), nil), (group("Add sites"), "sites"), (press("#back"), nil),
+  (group("Change configs"), "tunnel"), (press("#untunnel"), "untunnel"), (press("#back"), nil), (press("#back"), nil), // it only asks
   (row("DNS"), nil), ("document.querySelectorAll('#dnslist .pick')[5].click()", nil),
   ("document.querySelector('#dnsown').value = '1.2.3'; " + press("#dnssave"), "dns"),
 ]
