@@ -26,9 +26,11 @@ type Spec struct {
 	Setup      Setup        `json:"setup"`
 	ECH        string       `json:"ech,omitempty"`
 	Iface      string       `json:"iface"`
-	Port       int          `json:"port"`  // local proxy port, 0 for none
-	Own        int          `json:"own"`   // another one, 0 for none, for what the app itself asks for: always through the tunnel
-	Whole      bool         `json:"whole"` // the whole computer, through a virtual network card
+	Port       int          `json:"port"`             // local proxy port, 0 for none
+	Own        int          `json:"own"`              // another one, 0 for none, for what the app itself asks for: always through the tunnel
+	OwnKey     string       `json:"ownKey,omitempty"` // the password of Own and of those of the extra tunnels
+	Whole      bool         `json:"whole"`            // the whole computer, through a virtual network card
+	Door       *Door        `json:"door,omitempty"`   // the proxy for programs that are told its address, in place of Port
 	IranDirect bool         `json:"iranDirect"`
 	Rules      []Rule       `json:"rules,omitempty"`   // the person's own, for apps, sites and addresses
 	Extra      []Exit       `json:"extra,omitempty"`   // the tunnels beside the main one
@@ -134,12 +136,17 @@ func StartLive(s Spec) (*Live, error) {
 	}
 	sniff := obj{"enabled": true, "destOverride": []string{"http", "tls", "quic"}, "routeOnly": true}
 	var inbounds []obj
-	if s.Port > 0 {
+	if s.Door != nil {
+		for _, in := range s.Door.inbounds() {
+			in["sniffing"] = sniff
+			inbounds = append(inbounds, in)
+		}
+	} else if s.Port > 0 {
 		inbounds = append(inbounds, obj{"tag": "local", "listen": "127.0.0.1", "port": s.Port, "protocol": "mixed",
 			"settings": obj{"auth": "noauth", "udp": true}, "sniffing": sniff})
 	}
 	if s.Own > 0 {
-		inbounds = append(inbounds, obj{"tag": ownTag, "listen": "127.0.0.1", "port": s.Own, "protocol": "mixed", "settings": obj{"auth": "noauth"}})
+		inbounds = append(inbounds, ownInbound(ownTag, s.Own, s.OwnKey))
 	}
 	// The first outbound is "block": if the proxy is missing for a moment during a change of route, nothing leaves in the clear.
 	outbounds, routes := []obj{blocked("block"), r.outbound("proxy", s.Iface)}, map[string]*Route{"proxy": &r}
@@ -151,7 +158,7 @@ func StartLive(s Spec) (*Live, error) {
 		if outbounds = append(outbounds, out); to != nil {
 			routes[exits[x.Way]] = to
 		}
-		inbounds = append(inbounds, obj{"tag": ownTag + x.Way, "listen": "127.0.0.1", "port": x.Own, "protocol": "mixed", "settings": obj{"auth": "noauth"}})
+		inbounds = append(inbounds, ownInbound(ownTag+x.Way, x.Own, s.OwnKey))
 	}
 	card := tunName
 	if s.Whole {
@@ -187,6 +194,10 @@ func StartLive(s Spec) (*Live, error) {
 		rules = append(rules, match)
 	}
 	apps, sites, addresses := newOwners(s.Rules), narrowFirst(s.Rules, RuleSite), narrowFirst(s.Rules, RuleAddress)
+	if s.Door != nil { // other devices get no further than the network: what listens on this computer for itself alone stays closed to them
+		rules = append(rules, obj{"inboundTag": []string{doorNet}, "ip": []string{"127.0.0.0/8", "0.0.0.0/8", "::1/128", "::/128"}, "outboundTag": "block"},
+			obj{"inboundTag": []string{doorNet}, "domain": []string{"domain:localhost"}, "outboundTag": "block"})
+	}
 	rules = append(rules,
 		obj{"inboundTag": []string{ownTag}, "outboundTag": "proxy"},
 		obj{"user": []string{appUser + WayBlock}, "outboundTag": "block"},
@@ -376,9 +387,13 @@ func (v *Live) Swap(s Spec, way string) (err error) {
 // sameFrame says whether only routes differ between two specs, so that Swap is enough.
 func (s Spec) sameFrame(o Spec) bool {
 	hy := func(x Spec) bool { return strings.HasPrefix(x.Link, "hy") }
-	return s.Iface == o.Iface && s.Port == o.Port && s.Own == o.Own && s.Whole == o.Whole && s.IranDirect == o.IranDirect && hy(s) == hy(o) &&
+	return s.Iface == o.Iface && s.Port == o.Port && s.Own == o.Own && s.Whole == o.Whole && s.sameDoor(o) && s.IranDirect == o.IranDirect && hy(s) == hy(o) &&
 		sameServers(s.DNS, o.DNS) && s.RestDirect == o.RestDirect && slices.Equal(s.Rules, o.Rules) && slices.Equal(s.LineDNS, o.LineDNS) &&
 		slices.EqualFunc(s.Extra, o.Extra, func(x, y Exit) bool { return x.Way == y.Way && x.Own == y.Own })
+}
+
+func (s Spec) sameDoor(o Spec) bool {
+	return s.Door == o.Door || s.Door != nil && o.Door != nil && *s.Door == *o.Door
 }
 
 // Stop ends the connection and puts the system's settings back.

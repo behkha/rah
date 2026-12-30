@@ -84,10 +84,11 @@ function home() {
   const stuck = S.phase === "on" && S.tunnels.find(t => t.state === "waiting");
   const note = S.note
     ?? (stuck ? { kind: "warn", text: `${stuck.name} ${stuck.configs.length ? "finds no way through here." : "has no configs left."}`, ...(stuck.configs.length ? { label: "Use the main tunnel", do: "borrow" } : { label: "Choose configs", do: "tunnel" }), key: stuck.way, fixed: true } : null)
-    ?? (S.phase === "on" && S.whole && S.covers === "browsers" ? { kind: "warn", text: "Only browsers and similar apps are covered.", label: "Cover everything", do: "whole", fixed: true } : null)
+    ?? (S.phase === "on" && S.mode === "vpn" && S.covers === "browsers" ? { kind: "warn", text: "Only browsers and similar apps are covered.", label: "Cover everything", do: "vpn", fixed: true } : null)
     ?? (S.phase === "on" && S.covers === "whole" && S.other ? { kind: "warn", text: `${S.other} is on as well. Turn it off, or the two get in each other’s way.`, fixed: true } : null)
     ?? (waits ? { kind: "", text: "Connects by itself when the line is back.", label: "Don’t", do: "disconnect", fixed: true } : null);
   $("note").hidden = !note; $("foot").hidden = !!note || none;
+  $("todoor").hidden = !(S.phase === "on" && S.covers === "proxy"); text("address", doorUrl());
   if (note) {
     $("note").className = `note ${note.kind}`;
     text("notetext", note.text);
@@ -114,7 +115,7 @@ $("main").onclick = e => e.currentTarget.dataset.do === "add" ? go("add") : act(
 $("find").onclick = () => S.find ? act("stopfind") : toChoose();
 $("fewer").onclick = () => toChoose();
 $("noteoff").onclick = () => act("dismiss");
-$("noteact").onclick = e => { const { do: d, key } = e.currentTarget.dataset; d === "add" ? go("add") : d === "tunnel" ? toTunnel(S.tunnels.find(t => t.way === key)) : d === "whole" ? act("whole", { on: true }) : act(d, { key }); };
+$("noteact").onclick = e => { const { do: d, key } = e.currentTarget.dataset; d === "add" ? go("add") : d === "tunnel" ? toTunnel(S.tunnels.find(t => t.way === key)) : d === "vpn" ? act("mode", { text: "vpn" }) : d === "door" ? toDoor() : act(d, { key }); };
 $("toconfigs").onclick = () => { bySub = false; tab = shown = ""; go("configs"); };
 $("tophone").onclick = () => phone(S.now.config, S.now.name);
 
@@ -381,18 +382,69 @@ function markdown(t) {
   return t.split(/\n{2,}/).filter(b => b.trim()).map(b => /^[-*] /.test(b) ? el("ul", "", ...b.split(/\n(?=[-*] )/).map(p => el("li", "", ...words(p.slice(2))))) : el("p", "", ...words(b.replace(/^#+ /, ""))));
 }
 
+// ---- the mode, and the proxy that programs are told to use ----
+const modes = [["vpn", "VPN", "Every app"], ["system", "System Proxy", "Browsers"], ["proxy", "Proxy", "Apps you set up"]];
+const doorUrl = () => `${S.door.http ? "http" : "socks5"}://${S.door.ip}:${S.door.port}`;
+let mine = null; // its settings with the password, which the state leaves out
+async function copyDoor(b) {
+  try { await navigator.clipboard.writeText(doorUrl()); } catch { // the web view may not allow it
+    const t = el("textarea"); t.value = doorUrl(); document.body.append(t); t.select(); document.execCommand("copy"); t.remove();
+  }
+  b.textContent = "Copied"; setTimeout(() => { b.textContent = "Copy"; }, 1500);
+}
+$("copy").onclick = e => copyDoor(e.currentTarget);
+async function toDoor() { mine = (await call("/api/do", { do: "door" })).door; text("doorsaid", ""); go("door"); }
+let turn = Promise.resolve(), pressed = false; // one change after the other: each builds on what the one before it left
+const setDoor = change => turn = turn.catch(() => { }).then(() => sendDoor(change));
+addEventListener("pointerdown", () => { pressed = true; }, true);
+for (const e of ["pointerup", "pointercancel"]) addEventListener(e, () => { pressed = false; if (page === "door") setTimeout(draw); }, true);
+async function sendDoor(change) {
+  const next = { ...mine, ...change }, r = await act("setdoor", { door: next });
+  text("doorsaid", r.error ?? ""); if (!r.error) mine = next;
+  await refresh(); draw(); return !r.error;
+}
+// A made-up password at once: a switch that is on while the proxy is still open would be a lie.
+const newPass = () => [...crypto.getRandomValues(new Uint8Array(12))].map(n => "abcdefghjkmnpqrstuvwxyz23456789"[n % 31]).join("");
+const lock = on => setDoor(on ? { user: "rah", pass: newPass() } : { user: "", pass: "" });
+function door() {
+  const box = $("doorset"); if (!mine) return;
+  const v = JSON.stringify([mine, S.door]), typing = [...box.querySelectorAll(".short, .mid")].some(i => i === document.activeElement && i.value !== i.defaultValue);
+  if (box.dataset.v === v || pressed || typing) return; // what is being clicked or typed stays in place
+  box.dataset.v = v;
+  const field = (cls, words, value, run) => {
+    const l = el("label", "row"), i = el("input", cls); i.defaultValue = value; i.spellcheck = false; i.autocomplete = "off"; l.style.color = "inherit"; l.append(el("span", "", words), i);
+    i.onkeydown = e => { if (e.key === "Enter") i.blur(); };
+    i.onchange = async () => { if (!await run(i.value.trim())) i.value = value; }; return [l, i];
+  };
+  const kinds = el("div", "seg"); kinds.setAttribute("role", "radiogroup"); kinds.ariaLabel = "Type";
+  kinds.append(...[[false, "SOCKS5"], [true, "HTTP"]].map(([http, name]) => { const l = el("label", "", name), r = el("input"); r.type = "radio"; r.name = "kind"; r.checked = !!mine.http === http; r.onchange = () => setDoor({ http }); l.append(r); return l; }));
+  const copy = button("sbtn copy", "Copy", () => copyDoor(copy)), rows = [el("div", "row", el("span", "", "Type"), kinds)];
+  const [port, number] = field("short", "Port", mine.port, p => setDoor({ port: Number(p) || 0 })); number.inputMode = "numeric"; number.maxLength = 5;
+  rows.push(port, toggle("Other devices can use it", !!mine.share, share => setDoor({ share })), toggle("Ask for a password", !!mine.user, lock));
+  if (mine.user) {
+    const [user] = field("mid", "Username", mine.user, user => setDoor({ user })), [pass, secret] = field("mid", "Password", mine.pass, pass => setDoor({ pass }));
+    secret.type = "password"; secret.onfocus = () => { secret.type = "text"; }; secret.onblur = () => { secret.type = "password"; }; rows.push(user, pass);
+  }
+  const open = el("div", "note warn", el("span", "", "Every device on this network can use it."), button("sbtn", "Set a password", () => lock(true)));
+  const at = document.activeElement?.closest("#doorset") ? [...box.querySelectorAll("input,button")].indexOf(document.activeElement) : -1;
+  box.replaceChildren(el("div", "blk", el("div", "row", el("span", "addr", doorUrl()), copy)), ...(mine.share && !mine.user ? [open] : []), el("div", "blk", ...rows));
+  if (at >= 0) box.querySelectorAll("input,button")[at]?.focus(); // the keyboard stays where it was
+}
+
 // ---- settings ----
 let looked = ""; // what came of looking for a newer version just now
 function settings() {
   const block = (title, ...rows) => el("section", "", el("h3", "", title), el("div", "blk", ...rows));
   const link = (words, value, run) => { const b = button("row", "", run), v = el("span", "v", el("span", "", value)); v.append(icon("chev")); b.append(el("span", "", words), v); return b; };
-  const out = [block("Connection",
-    toggle("Cover the whole computer", S.whole, on => act("whole", { on })),
+  const out = [block("Mode", ...modes.map(([k, name, covers]) => {
+    const l = el("label", "row radio"), r = el("input", "pick"); r.type = "radio"; r.name = "mode"; r.checked = S.mode === k; r.onchange = () => act("mode", { text: k });
+    l.append(r, el("span", "", name), el("span", "v", covers)); return l;
+  }), ...(S.mode === "proxy" ? [link(`${S.door.http ? "HTTP" : "SOCKS5"} ${S.door.ip}:${S.door.port}`, S.door.locked ? "Password" : "", toDoor)] : [])), block("Connection",
     toggle("Iranian sites skip the tunnel", S.iran, on => act("iran", { on })),
     link("Apps and sites", [many(S.tunnels.length, "tunnel"), many(S.rules.length, "rule")].filter(Boolean).join(", ") || "No rules", () => go("rules")),
     ...(S.tunnels.length ? [toggle("If a tunnel fails, use the main one", S.lend, on => act("lend", { on }))] : []),
     ...(S.subs.length ? [link("Subscriptions", S.subs.length, () => { bySub = true; tab = shown = ""; go("configs"); })] : []),
-    ...(S.whole ? [link("DNS", dnsName(S.dns), () => { dnsPick = ownText(S.dns) ? "own" : S.dns; $("dnsown").value = ownText(S.dns); said(""); go("dns"); })] : []),
+    ...(S.mode === "vpn" ? [link("DNS", dnsName(S.dns), () => { dnsPick = ownText(S.dns) ? "own" : S.dns; $("dnsown").value = ownText(S.dns); said(""); go("dns"); })] : []),
     toggle("Move to a better config by itself", S.move, on => act("move", { on })),
     toggle("Open when the computer starts", S.login, on => call("/api/login", { on }).then(refresh)))];
   if (S.networks.length) out.push(block("Networks", ...S.networks.map(n => {
@@ -417,7 +469,8 @@ const ruleKey = r => `${r.kind} ${r.name.toLowerCase()}`;
 const goals = () => [["tunnel", "Main tunnel", "Main tunnel"], ...S.tunnels.map(t => [t.way, t.name, t.name]), ["direct", "Skips the tunnel", "Skip the tunnel"], ["block", "Blocked", "Block"]].map(([way, name, verb]) => ({ way, name, verb }));
 const goal = way => goals().find(g => g.way === way);
 function rules() {
-  const said = !S.whole ? "Only browsers and similar apps are covered now. Other apps skip the tunnel, whatever you choose here."
+  const said = S.mode === "proxy" ? "Only programs that use the proxy are covered now. All others skip the tunnel, whatever you choose here."
+    : S.mode === "system" ? "Only browsers and similar apps are covered now. Other apps skip the tunnel, whatever you choose here."
     : S.rest && !usesTunnel() ? "Nothing uses the tunnel now. Add the apps and sites that should." : "";
   text("rulesaid", said); $("rulesaid").hidden = !said;
   const box = $("rulelist"), all = goals();
@@ -524,6 +577,9 @@ const servers = [["", "Automatic"], ["system", "This computer’s own"], ["1.1.1
 const ownText = d => servers.some(([k]) => k === d) ? "" : d;
 const dnsName = d => servers.find(([k]) => k === d)?.[1] ?? d;
 let dnsPick = "";
+// The computer's own can be changed in the system's settings while this page is open.
+const lookAtNames = () => { if (page === "dns" && !document.hidden) call("/api/do", { do: "ownnames" }).then(refresh).catch(() => { }); };
+setInterval(lookAtNames, 2000); addEventListener("focus", lookAtNames);
 function said(words, bad) { text("dnssaid", words); $("dnssaid").className = "said" + (bad ? " er" : ""); }
 function dns() {
   keep($("dnslist"), () => $("dnslist").replaceChildren(...servers.map(([k, name]) => {
@@ -563,6 +619,7 @@ function go(to, clean) {
   if (to === "settings") looked = ""; if (to === "update") handing = "";
   document.body.classList.toggle("sub-open", to !== "home");
   if (to === "add") { check(); $("links").focus(); }
+  if (to === "dns") lookAtNames();
   if (to === "rules") ruleOpen = ""; if (to === "tunnel" && !tunWay) $("tunname").focus(); if (to === "apps") $("appfind").focus(); if (to === "sites") { checkPlaces(); $("places").focus(); }
   draw();
 }
@@ -577,7 +634,7 @@ addEventListener("keydown", e => {
 $("min").onclick = () => call("/api/window", { text: "min" });
 $("close").onclick = () => call("/api/window", { text: "close" });
 
-function draw() { if (S) ({ home, configs, choose, settings, dns, update, rules, apps, sites, tunnel }[page] ?? (() => { }))(); }
+function draw() { if (S) ({ home, configs, choose, settings, door, dns, update, rules, apps, sites, tunnel }[page] ?? (() => { }))(); }
 let last = "", busy = false;
 async function refresh() {
   if (busy || document.hidden && S) return;

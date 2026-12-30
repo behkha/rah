@@ -159,6 +159,15 @@ textarea { height: 150px; flex: none; resize: none; line-height: 1.6; font-size:
 #colors { display: flex; flex-wrap: wrap; gap: 8px; }
 #colors input { appearance: none; -webkit-appearance: none; width: 28px; height: 28px; margin: 0; border-radius: 10px; background: var(--c); } #colors input:checked { box-shadow: 0 0 0 2px var(--g), 0 0 0 4px var(--k); }
 
+/* the mode and the proxy */
+.radio { color: inherit; } .radio .pick { margin: 0; }
+.copy { margin-inline-start: auto; } .addr { user-select: text; -webkit-user-select: text; font-variant-numeric: tabular-nums; }
+.seg { display: flex; gap: 4px; padding: 4px; margin-inline-start: auto; flex: none; background: var(--i); border-radius: var(--rf); }
+.seg label { display: grid; place-items: center; min-height: 28px; padding: 0 10px; border-radius: var(--rf); font-weight: 500; color: var(--k); }
+.seg label:has(:checked) { background: var(--cm); color: var(--ocm); } .seg input { position: absolute; opacity: 0; pointer-events: none; } .keys .seg label:has(:focus-visible) { outline: 2px solid var(--k); outline-offset: 2px; }
+.form { flex: 0 1 auto; display: grid; gap: 14px; align-content: start; margin: 0 -10px; padding: 0 10px; } .form .note { margin: 0; }
+.row > input.short:not([type=checkbox], [type=radio]) { width: 92px; margin-inline-start: auto; padding: 5px 10px; text-align: end; font-variant-numeric: tabular-nums; } .row > input.mid:not([type=checkbox], [type=radio]) { width: 190px; margin-inline-start: auto; padding: 5px 10px; }
+
 /* Windows: its own title bar, smaller corners, its own font */
 .windows { --r: 8px; --rs: 4px; --rf: 4px; font-family: "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif; font-size: 14px; }
 .windows .bar { height: 36px; padding: 0 0 0 14px; }

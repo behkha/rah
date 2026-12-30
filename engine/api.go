@@ -33,6 +33,8 @@ type View struct {
 	Checked  *time.Time `json:"checked"`
 	Pinned   bool       `json:"pinned"`
 	Whole    bool       `json:"whole"`
+	Mode     string     `json:"mode"` // what the person wants covered: vpn, system, proxy
+	Door     DoorView   `json:"door"` // the proxy of the third
 	Iran     bool       `json:"iran"`
 	Rules    []Rule     `json:"rules"`   // apps, sites and addresses with a way of their own
 	Rest     bool       `json:"rest"`    // everything else skips the tunnel
@@ -47,6 +49,15 @@ type View struct {
 	Update   *UpdView   `json:"update"`          // a newer version of the app
 	Look     bool       `json:"look"`            // it looks for one by itself
 	Other    string     `json:"other,omitempty"` // another VPN that is on
+}
+
+// DoorView leaves the password out: the window asks for it when it shows the form.
+type DoorView struct {
+	HTTP   bool   `json:"http"`
+	IP     string `json:"ip"` // where to reach it: 127.0.0.1, or the address on the network for other devices
+	Port   int    `json:"port"`
+	Locked bool   `json:"locked"` // it asks for a password
+	Shared bool   `json:"shared"` // other devices can use it
 }
 
 type TunView struct {
@@ -125,7 +136,10 @@ func (a *App) State() View {
 			Kind: a.line.Kind, Known: known && len(n.Picks) > 0}
 	}
 	a.store.read(func(d *data) {
-		v.Whole, v.Iran, v.Rest, v.Move, v.DNS, v.Look = !d.Browsers, d.IranDirect, d.RestDirect, !d.Stay, d.DNS, !d.NoLook
+		v.Whole, v.Mode = !d.Browsers, d.mode()
+		door := d.door()
+		v.Door = DoorView{HTTP: door.HTTP, IP: first(door.at(a.line).IP, home), Port: door.Port, Locked: door.User != "", Shared: door.Share}
+		v.Iran, v.Rest, v.Move, v.DNS, v.Look = d.IranDirect, d.RestDirect, !d.Stay, d.DNS, !d.NoLook
 		for _, r := range d.Rules {
 			r.Title = r.label()
 			v.Rules = append(v.Rules, r)
@@ -249,6 +263,7 @@ type Ask struct {
 	Color string   `json:"color"`
 	Rules []Rule   `json:"rules"`
 	Way   string   `json:"way"`
+	Door  *Door    `json:"door"`
 }
 
 // Answer is what a command gives back.
@@ -264,6 +279,7 @@ type Answer struct {
 	// Fragment is what to set in another app when the route needs a split hello and the link cannot say so.
 	Fragment string `json:"fragment,omitempty"`
 	Mux      int    `json:"mux,omitempty"`
+	Door     *Door  `json:"door,omitempty"`
 	Apps     []Rule `json:"apps,omitempty"` // the apps on this computer, as rules without a way
 }
 
@@ -277,13 +293,15 @@ func (a *App) Do(ctx context.Context, q Ask) (r Answer) {
 	}
 	a.mu.Unlock()
 	switch {
-	case q.Do == "whole" || q.Do == "iran" || q.Do == "rest" || q.Do == "lend" || q.Do == "move" || q.Do == "updates":
+	case q.Do == "iran" || q.Do == "rest" || q.Do == "lend" || q.Do == "move" || q.Do == "updates":
 		about = map[bool]string{true: " on", false: " off"}[q.On]
+	case q.Do == "mode":
+		about = " " + q.Text
 	case len(q.Keys) > 0:
 		about = fmt.Sprintf(" with %d configs", len(q.Keys))
 	}
 	switch q.Do {
-	case "whole", "iran", "rest", "lend", "borrow", "move", "find", "stopfind", "all", "ping", "endping", "add", "remove", "removesub", "use", "best", "dns", "forget", "updates", "look", "fetch", "stopfetch":
+	case "mode", "setdoor", "iran", "rest", "lend", "borrow", "move", "find", "stopfind", "all", "ping", "endping", "add", "remove", "removesub", "use", "best", "dns", "forget", "updates", "look", "fetch", "stopfetch":
 		note("asked for %s%s", q.Do, about)
 	}
 	switch q.Do {
@@ -338,9 +356,22 @@ func (a *App) Do(ctx context.Context, q Ask) (r Answer) {
 		}
 		a.store.change(func(d *data) { d.network(id).Pinned = q.Key; d.WasOn = true })
 		a.remake(func() { a.want = true })
-	case "whole":
-		a.store.change(func(d *data) { d.Browsers = !q.On })
-		a.remake(func() { a.declined = false })
+	case "mode":
+		if err := a.setMode(q.Text); err != nil {
+			return fail(err)
+		}
+	case "door":
+		a.store.read(func(d *data) { door := d.door(); r.Door = &door })
+		return r
+	case "setdoor":
+		if q.Door == nil {
+			return fail(errors.New("there is no proxy to set"))
+		}
+		if err := a.setDoor(*q.Door); err != nil {
+			return fail(err)
+		}
+	case "ownnames":
+		a.lookAtNames()
 	case "iran":
 		a.store.change(func(d *data) { d.IranDirect = q.On })
 		a.remake(func() {})

@@ -141,7 +141,11 @@ func (a *App) establish(ctx context.Context, c *conn) time.Duration {
 	}
 	if err := a.bring(ctx, c, p); err != nil {
 		c.down()
-		return a.failed(ctx, c, &Note{Kind: "warn", Text: capital(err.Error()) + ".", Label: "Try again", Do: "retry"})
+		n := &Note{Kind: "warn", Text: capital(err.Error()) + ".", Label: "Try again", Do: "retry"}
+		if _, ok := errors.AsType[portTaken](err); ok {
+			n.Label, n.Do = "Change it", "door"
+		}
+		return a.failed(ctx, c, n)
 	}
 	if pinned == nil && (time.Since(n.Checked) > freshFor || !p.When.IsZero() && time.Since(p.When) > freshFor) {
 		a.search(false, false) // returns at once; does nothing when one runs already
@@ -484,7 +488,11 @@ func (a *App) bring(ctx context.Context, c *conn, p Pick) error {
 	choice, last := "", 0
 	var tunnels []Extra
 	a.store.read(func(d *data) {
-		s.Whole, s.IranDirect, choice, last = !d.Browsers && !declined, d.IranDirect, d.DNS, d.Port
+		s.Whole, s.IranDirect, choice, last = d.mode() == ModeVPN && !declined, d.IranDirect, d.DNS, d.Port
+		if d.mode() == ModeProxy {
+			door := d.door().at(line)
+			s.Door = &door
+		}
 		s.RestDirect, tunnels = d.RestDirect, slices.Clone(d.Tunnels)
 		for _, r := range d.Rules {
 			if slices.Contains(extraWays, r.Way) && !slices.ContainsFunc(tunnels, func(t Extra) bool { return t.Way == r.Way }) {
@@ -506,7 +514,7 @@ func (a *App) bring(ctx context.Context, c *conn, p Pick) error {
 	c.arrange(tunnels)
 	if c.up {
 		s.Extra = c.extras()
-		s.Port, s.Own = c.spec.Port, c.spec.Own
+		s.Port, s.Own, s.OwnKey = c.spec.Port, c.spec.Own, c.spec.OwnKey
 		err := errors.New("more than the route changes")
 		if s.sameFrame(c.spec) {
 			if err = c.swap(ctx, s); err == nil {
@@ -530,10 +538,17 @@ func (a *App) bring(ctx context.Context, c *conn, p Pick) error {
 		a.set(func() { a.phase = Connecting }) // nothing is covered for a moment
 	}
 	c.down()
-	if s.Port = freePort(last); s.Port != last {
+	if s.Door != nil {
+		if err := s.Door.free(); err != nil {
+			return err
+		}
+		s.Port = s.Door.Port
+	} else if s.Port = freePort(last); s.Port != last {
 		a.store.change(func(d *data) { d.Port = s.Port })
 	}
-	s.Own = anyPort(s.Port)
+	if s.Own, s.OwnKey = anyPort(s.Port), ownKey; s.Own == 0 && s.Door != nil {
+		return errors.New("there is no free port on this computer")
+	}
 	taken := []int{s.Port, s.Own}
 	for _, way := range c.order() {
 		x := c.sides[way]
@@ -554,8 +569,8 @@ func (a *App) bring(ctx context.Context, c *conn, p Pick) error {
 		c.down()
 		return err
 	}
-	note("on %s: up in %.1f s, whole computer %v, local port %d, %d name servers of the person's own choice, %d rules, the rest direct %v, %d extra tunnels",
-		a.words(p), time.Since(t0).Seconds(), s.Whole, s.Port, len(s.DNS), len(s.Rules), s.RestDirect, len(s.Extra))
+	note("on %s: up in %.1f s, covers %s, local port %d, %d name servers of the person's own choice, %d rules, the rest direct %v, %d extra tunnels",
+		a.words(p), time.Since(t0).Seconds(), s.covers(), s.Port, len(s.DNS), len(s.Rules), s.RestDirect, len(s.Extra))
 	a.settle(c, p)
 	return nil
 }
@@ -571,7 +586,7 @@ func (a *App) settle(c *conn, p Pick) {
 			return // turned off in the last moment; the next step takes it down
 		}
 		a.now, a.phase, a.note, a.port = &p, On, nil, c.spec.ownPort()
-		a.covers = map[bool]string{true: "whole", false: "browsers"}[c.spec.Whole]
+		a.covers = c.spec.covers()
 		a.now = a.standing()
 		if a.config(p.Config) == nil { // removed while it came up
 			a.redo++
@@ -627,8 +642,21 @@ func (a *App) start(ctx context.Context, c *conn, s *Spec) error {
 		return err
 	}
 	c.live = v
-	c.undo, err = useSystemProxy(s.Port)
+	if s.Door == nil {
+		c.undo, err = useSystemProxy(s.Port)
+	}
 	return err
+}
+
+// covers is the mode that a connection really has, which without the helper is not the one that was chosen.
+func (s Spec) covers() string {
+	switch {
+	case s.Whole:
+		return "whole"
+	case s.Door != nil:
+		return "proxy"
+	}
+	return "browsers"
 }
 
 // installOnce installs the helper without holding anyone up who stops waiting. The system's question stays on screen
@@ -730,20 +758,20 @@ func (c *conn) page(ctx context.Context, limit time.Duration) (time.Duration, er
 }
 
 func throughPort(port int, limit time.Duration) *http.Client {
-	d, _ := proxy.SOCKS5("tcp", net.JoinHostPort("127.0.0.1", strconv.Itoa(port)), nil, nil)
+	d, _ := proxy.SOCKS5("tcp", net.JoinHostPort("127.0.0.1", strconv.Itoa(port)), &proxy.Auth{User: "rah", Password: ownKey}, nil)
 	return browser(d.(proxy.ContextDialer).DialContext, true, limit)
 }
 
 // freePort keeps the port used last when it is free: programs set up by hand then stay right. The first time that is 21080. Where
 // neither is free any other will do, which is what 0 asks for.
 func freePort(last int) int {
-	for _, p := range []int{first2(last, 21080), 21080, 0} {
+	for _, p := range []int{first2(last, usualPort), usualPort, 0} {
 		if l, err := net.Listen("tcp", net.JoinHostPort("127.0.0.1", strconv.Itoa(p))); err == nil {
 			defer l.Close()
 			return l.Addr().(*net.TCPAddr).Port
 		}
 	}
-	return 21080
+	return usualPort
 }
 
 // anyPort is a free one besides those, 0 when there is none. Nobody has to know it, so it can be another one each time.

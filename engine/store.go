@@ -48,6 +48,8 @@ type data struct {
 	NoLook     bool                `json:"noLook,omitempty"`   // it does not look for one by itself
 	Resolved   map[string]string   `json:"resolved,omitempty"` // server name -> last address that worked
 	Browsers   bool                `json:"browsersOnly,omitempty"`
+	Proxy      bool                `json:"proxyOnly,omitempty"` // with browsersOnly: not even those, see mode
+	Door       *Door               `json:"proxy,omitempty"`
 	IranDirect bool                `json:"iranDirect"`
 	Rules      []Rule              `json:"rules,omitempty"`      // apps, sites and addresses with a way of their own
 	RestDirect bool                `json:"restDirect,omitempty"` // everything else skips the tunnel

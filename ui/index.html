@@ -33,6 +33,7 @@
     </dl>
     <div>
       <div class="row both"><span id="cfg"></span><button class="sbtn sq" id="tophone" title="Send to phone"><svg class="ic"><use href="#qr-i"/></svg></button><button class="v" id="toconfigs">All configs <svg class="ic"><use href="#chev-i"/></svg></button></div>
+      <div class="row" id="todoor" hidden><span class="addr" id="address"></span><button class="sbtn copy" id="copy">Copy</button></div>
       <div class="foot" id="foot"><span id="checked"></span><button class="sbtn" id="fewer">Choose configs</button><button class="sbtn" id="find"></button></div>
       <div class="note" id="note" role="status" hidden><span id="notetext"></span><button class="sbtn" id="noteact"></button><button class="ib" id="noteoff" aria-label="Dismiss"><svg class="ic"><use href="#off-i"/></svg></button></div>
     </div>
@@ -85,6 +86,12 @@
   <p class="said" id="upsaid" role="status"></p>
   <button class="cbtn wide" id="upgo"></button>
   <button class="tbtn" id="upweb">Open the page on GitHub</button>
+</main>
+
+<main id="door" class="page sub" hidden>
+  <div class="head"><h2>Proxy</h2></div>
+  <div class="scroll form" id="doorset"></div>
+  <p class="said er" id="doorsaid" role="status"></p>
 </main>
 
 <main id="dns" class="page sub" hidden>

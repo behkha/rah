@@ -56,6 +56,9 @@ Closing the window leaves the connection on. Rah stays in the menu bar on a Mac 
   once. The country comes from the config’s name.
 - **Ping** shows within seconds which configs answer and how long the way there and back is: of the open tab or of a single
   one. It says nothing about speed, and one that does not answer may still work: only a search tries every setting.
+- **Mode**, in the settings: **VPN** covers every app. **System Proxy** covers browsers and other apps that follow the system's proxy.
+  **Proxy** changes nothing on the computer: you enter its address in the programs that should use it, `socks5://127.0.0.1:21080` for
+  example. It can be SOCKS5 or HTTP, ask for a password, and be open to other devices on your network.
 - **Find the best** asks which configs to test. One tick takes a whole subscription, and the fewer you take, the sooner it is
   done. Rah remembers the choice and keeps to it when it looks again by itself. If none of them gets through on a network, it
   offers the others there. While Rah is testing a long list, **Choose configs** on the first page cuts it down.
@@ -86,7 +89,7 @@ it, or nowhere. Each way is a group. Add to it what should go there, or click an
 - Rah knows an app by its name, so a rule holds after an update. A program that is not in the list can be typed in: `ssh`, or
   `curl`. On a Mac type the name Activity Monitor shows, `Python` for `python3`. A rule for Terminal is also for what you start there.
 - A site is known by its name in the request. Programs that send none, `ssh` for example, only follow rules for apps and addresses.
-- While **Cover the whole computer** is off, only browsers and similar apps follow the rules.
+- In the mode **System Proxy** only browsers and similar apps follow the rules, in **Proxy** only programs that use the proxy.
 - Names are looked up through the tunnel, so sites with servers all over the world may answer an app that skips it from far away.
   **DNS**, **This computer’s own** changes that. A site with a rule to skip the tunnel is looked up on your own line anyway.
 - Each change renews the connection, and downloads that are running break off.

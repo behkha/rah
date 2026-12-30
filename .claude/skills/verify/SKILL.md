@@ -13,9 +13,9 @@ Pick the checks the change can break, cheapest first. A pass holds only for the 
 |---|---|
 | anything | 1 |
 | `measure.go`, `search.go`, `setup.go`, `outbound.go`, `header.go`, `link.go`, `scan.go` | 2 |
-| `app.go`, `keep.go`, `find.go`, `ping.go`, `update.go`, `config.go`, `api.go`, `store.go`, `log.go`, `rules.go`, `extra.go` | 3 |
+| `app.go`, `keep.go`, `door*.go`, `find.go`, `ping.go`, `update.go`, `config.go`, `api.go`, `store.go`, `log.go`, `rules.go`, `extra.go` | 3 |
 | `ui/` | 4 |
-| `live.go`, `udp.go`, `names*`, `helper*`, `sysproxy*`, `line*`, `update_*`, `rules.go`, `extra.go`, `owner*`, `main.go`, `build/` | 5 on the Mac, 6 on Windows |
+| `live.go`, `door*.go`, `udp.go`, `names*`, `helper*`, `sysproxy*`, `line*`, `update_*`, `rules.go`, `extra.go`, `owner*`, `main.go`, `build/` | 5 on the Mac, 6 on Windows |
 
 Before you start
 - The installed `/Applications/Rah.app` carries the owner's internet and usually this conversation as well. Never kill it.
@@ -47,7 +47,11 @@ far ends of its own whose logs show which tunnel an app, a site and an address t
 ```bash
 python3 build/test/tunnels.py
 ```
-Data races are counted in both; the known ones are all inside xray-core.
+After a change to `door.go` or to the modes this one, one minute, with a far end of its own: every type, password, port and mode of the proxy.
+```bash
+python3 build/test/doors.py
+```
+Data races are counted in all; the known ones are all inside xray-core.
 - On a weak line failures say nothing about the app. A far end on this computer takes the operator out of it:
 ```bash
 go build -tags lab -o /tmp/farend ./cmd/farend && mkdir -p /tmp/far && /tmp/farend /tmp/far &

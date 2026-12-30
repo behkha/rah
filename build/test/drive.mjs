@@ -196,14 +196,14 @@ try {
   check("without any the list has no tabs, and nothing else is lost", s.configs.length === 4 && s.phase === "on" && await js("document.querySelector('#tabbar').hidden"), `${s.configs.length} configs, ${s.phase}`);
   await press("#back"); await sleep(300);
   check("and its log has what the helper wrote about the crash", rahlog().includes("the app went away, tunnel taken down"));
-  await js(`fetch("/api/do",{method:"POST",headers:{"X-Rah":"1","Content-Type":"application/json"},body:JSON.stringify({do:"whole",on:false})}).then(r=>r.json())`);
+  await js(`fetch("/api/do",{method:"POST",headers:{"X-Rah":"1","Content-Type":"application/json"},body:JSON.stringify({do:"mode",text:"system"})}).then(r=>r.json())`);
   await sleep(2500); s = await until(s => s.phase === "on", 60);
   const reg = () => ps("$p=Get-ItemProperty 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Internet Settings'; \"$($p.ProxyEnable) $($p.ProxyServer)\"");
   check("browsers only: the system proxy points at the app", /^1 127\.0\.0\.1:\d+/.test(reg()), reg());
   check("and a page answers through it", curl("-x", "http://" + reg().split(" ")[1], "-o", "NUL", "-w", "%{http_code}", "https://www.wikipedia.org/") === "200");
   await press("#main"); await until(s => s.phase === "off", 30); await sleep(800);
   check("and is off after disconnecting", /^0/.test(reg()), reg());
-  await js(`fetch("/api/do",{method:"POST",headers:{"X-Rah":"1","Content-Type":"application/json"},body:JSON.stringify({do:"whole",on:true})}).then(r=>r.json())`);
+  await js(`fetch("/api/do",{method:"POST",headers:{"X-Rah":"1","Content-Type":"application/json"},body:JSON.stringify({do:"mode",text:"vpn"})}).then(r=>r.json())`);
 
   // The app must tell the system's helper from any other program. Here that is one of a second person, with an account made for this.
   // With the rights the app has it looks whose the helper's pipe is. Then it tries to open one under the same name, at best one that

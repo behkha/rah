@@ -5,6 +5,7 @@ import (
 	"errors"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -128,10 +129,12 @@ func (a *App) Run(ctx context.Context, resume bool) {
 	note("==== Rah %s starts, %s %s, wants helper %s", Version, runtime.GOOS, runtime.GOARCH, helperVersion)
 	catchCrash(filepath.Join(filepath.Dir(a.store.path), "crash.txt"))
 	a.store.read(func(d *data) {
-		note("settings: whole computer %v, DNS %s, Iranian sites direct %v, %d rules, the rest direct %v, moves by itself %v, was on %v, %d links",
-			!d.Browsers, first(d.DNS, "automatic"), d.IranDirect, len(d.Rules), d.RestDirect, !d.Stay, d.WasOn, len(d.Links))
+		note("settings: mode %s, DNS %s, Iranian sites direct %v, %d rules, the rest direct %v, moves by itself %v, was on %v, %d links",
+			d.mode(), first(d.DNS, "automatic"), d.IranDirect, len(d.Rules), d.RestDirect, !d.Stay, d.WasOn, len(d.Links))
 	})
-	if port := a.store.port(); port > 0 && !Rehearsal {
+	proxy := false // then the person may have set the system's proxy to it by hand
+	a.store.read(func(d *data) { proxy = d.mode() == ModeProxy })
+	if port := a.store.port(); port > 0 && !Rehearsal && !proxy {
 		clearSystemProxy(port) // a crash may have left it behind
 	}
 	a.set(func() {
@@ -222,6 +225,7 @@ func (a *App) watchLine(ctx context.Context) {
 			}
 			a.refreshSubs()
 			a.watchUpdates()
+			a.lookAtNames()
 		}
 		line, err := CurrentLine()
 		a.mu.Lock()
@@ -321,6 +325,41 @@ func (a *App) lookAt(ctx context.Context, line Line) {
 			a.reload(ctx, true)
 		}
 		a.nudge()
+	}
+}
+
+// lookAtNames reads the computer's own name servers again. They can change while the line stays the same: a person enters others in
+// the system's settings.
+func (a *App) lookAtNames() {
+	a.mu.Lock()
+	line, no, known := a.line, a.lineNo, a.haveLine && a.known
+	a.mu.Unlock()
+	if !known {
+		return
+	}
+	own := ownNameServers(line)
+	if len(own) == 0 { // none for a moment, while the system changes them
+		return
+	}
+	used := false // by the connection that is up
+	a.store.read(func(d *data) {
+		used = d.mode() == ModeVPN && (d.DNS == SystemDNS || slices.ContainsFunc(d.Rules, func(r Rule) bool { return r.Kind == RuleSite && r.Way == WayDirect }))
+	})
+	a.mu.Lock()
+	news := no == a.lineNo && !slices.Equal(own, a.ownDNS)
+	if news {
+		a.ownDNS = own
+	}
+	used = used && a.want && a.covers != "browsers" // also while it is coming up, with the servers from before
+	a.mu.Unlock()
+	if !news {
+		return
+	}
+	note("line: %d name servers of its own now, others than before", len(own))
+	if used {
+		a.remake(func() {})
+	} else {
+		a.set(func() {})
 	}
 }
 
