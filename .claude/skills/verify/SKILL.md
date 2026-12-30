@@ -12,7 +12,7 @@ Pick the checks the change can break, cheapest first. A pass holds only for the 
 | Changed | Run |
 |---|---|
 | anything | 1 |
-| `measure.go`, `search.go`, `setup.go`, `outbound.go`, `link.go`, `scan.go` | 2 |
+| `measure.go`, `search.go`, `setup.go`, `outbound.go`, `header.go`, `link.go`, `scan.go` | 2 |
 | `app.go`, `keep.go`, `find.go`, `ping.go`, `update.go`, `config.go`, `api.go`, `store.go`, `log.go`, `rules.go`, `extra.go` | 3 |
 | `ui/` | 4 |
 | `live.go`, `udp.go`, `names*`, `helper*`, `sysproxy*`, `line*`, `update_*`, `rules.go`, `extra.go`, `owner*`, `main.go`, `build/` | 5 on the Mac, 6 on Windows |
