@@ -29,6 +29,14 @@ const state = () => js(`fetch("/api/state").then(r=>r.json())`);
 const until = async (f, secs) => { for (let i = 0; i < secs * 2; i++) { const s = await state(); if (s && f(s)) return s; await sleep(500); } return null; };
 const press = sel => js(`document.querySelector(${JSON.stringify(sel)}).click()`);
 const start = () => ps(`$env:RAH_DEBUG_PORT='9333'; (New-Object -ComObject Shell.Application).MinimizeAll(); Start-Process 'C:\\Program Files\\Rah\\Rah.exe'`);
+// With the real mouse: page events over the debugging port do not move a window. Presses at x, y in the window, goes 90 to the right and
+// 60 down when it drags, and tells how far the window went and how much it grew.
+const mouse = (x, y, how) => ps(`Add-Type -Name U -Namespace W -MemberDefinition '[DllImport("user32.dll")] public static extern bool SetProcessDPIAware(); [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y); [DllImport("user32.dll")] public static extern void mouse_event(uint f, int x, int y, uint d, UIntPtr e); [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr h, int[] r);'
+  [void][W.U]::SetProcessDPIAware(); $h = (Get-Process Rah | Where-Object MainWindowHandle -ne 0).MainWindowHandle; $a = New-Object int[] 4; $b = New-Object int[] 4; [void][W.U]::GetWindowRect($h, $a)
+  $x = $a[0] + ${x}; $y = $a[1] + ${y}; function b($f) { [W.U]::mouse_event($f, 0, 0, 0, [UIntPtr]::Zero); Start-Sleep -Milliseconds 60 }
+  [void][W.U]::SetCursorPos($x, $y); Start-Sleep -Milliseconds 300
+  if ('${how}' -eq 'drag') { b 2; foreach ($i in 1..10) { [void][W.U]::SetCursorPos($x + 9 * $i, $y + 6 * $i); Start-Sleep -Milliseconds 40 }; b 4 } else { foreach ($i in 1..${how}) { b 2; b 4 } }
+  Start-Sleep -Milliseconds 700; [void][W.U]::GetWindowRect($h, $b); "$($b[0] - $a[0]) $($b[1] - $a[1]) $($b[2] - $b[0] - $a[2] + $a[0]) $($b[3] - $b[1] - $a[3] + $a[1])"`);
 const card = () => ps("(Get-NetAdapter -Name Rah -ErrorAction SilentlyContinue).Status");
 const rahlog = () => existsSync(`${process.env.APPDATA}/Rah/rah.log`) ? readFileSync(`${process.env.APPDATA}/Rah/rah.log`, "utf8") : "";
 
@@ -68,6 +76,18 @@ try {
   check("starts with the computer after a first install", s?.login, ps("(Get-ItemProperty 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Run').rah"));
   check("private import file is gone", !existsSync(`${process.env.APPDATA}/Rah/configs.txt`));
   await shot("1-off"); screen("1-desktop");
+
+  // Up to 1.4.0 the window stayed where it was.
+  let went = mouse(150, 18, "drag"); screen("1-moved");
+  check("the window moves with its bar", went === "90 60 0 0", went);
+  went = mouse(150, 18, 2);
+  check("a double click on the bar leaves its size", went === "0 0 0 0", went);
+  const [gx, gy, mx] = await js("(() => { const c = q => { const r = document.querySelector(q).getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2].map(v => Math.round(v * devicePixelRatio)); }; return [...c('#gear'), c('#min')[0]]; })()");
+  went = mouse(mx, gy, "drag");
+  check("its buttons do not move it", went === "0 0 0 0", went);
+  went = mouse(gx, gy, 1);
+  check("and still take a click", went === "0 0 0 0" && await js("!document.querySelector('#settings').hidden"), went);
+  await press("#back"); await sleep(300);
 
   await press("#main");
   s = await until(s => s.phase === "on", 90);

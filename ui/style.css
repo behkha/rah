@@ -23,8 +23,8 @@ button:disabled { opacity: .45; }
 .ic { width: 17px; height: 17px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; flex: none; }
 ::selection { background: color-mix(in oklab, var(--c) 40%, transparent); }
 
-.bar { height: 50px; flex: none; display: flex; align-items: center; padding: 2px 12px 0 88px; --wails-draggable: drag; }
-.bar button { --wails-draggable: no-drag; }
+.bar { height: 50px; flex: none; display: flex; align-items: center; padding: 2px 12px 0 88px; app-region: drag; }
+.bar button { app-region: no-drag; }
 .cap { display: none; }
 .ib { width: 28px; height: 28px; display: grid; place-items: center; border-radius: 8px; flex: none; }
 .ib:hover { background: var(--i); }

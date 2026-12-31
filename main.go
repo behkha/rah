@@ -210,10 +210,15 @@ func window(hidden bool) error {
 	if slices.Contains(os.Args, "--quit") {
 		return nil // for the installer: there was no running copy to pass this on to
 	}
+	full := application.ButtonEnabled
+	if runtime.GOOS == "windows" {
+		full = application.ButtonDisabled // or a double click on the bar and a pull to the top of the screen make the window fill it
+	}
 	win = app.Window.NewWithOptions(application.WebviewWindowOptions{
 		Name: "main", Title: "Rah", Width: 400, Height: 620, DisableResize: true, URL: "/", Hidden: hidden,
-		Frameless: runtime.GOOS == "windows",
-		Mac:       application.MacWindow{TitleBar: application.MacTitleBarHiddenInset, InvisibleTitleBarHeight: 40},
+		Frameless: runtime.GOOS == "windows", MaximiseButtonState: full,
+		Mac:     application.MacWindow{TitleBar: application.MacTitleBarHiddenInset, InvisibleTitleBarHeight: 40},
+		Windows: application.WindowsWindow{NonClientRegionSupport: true}, // the page's own bar moves the window: app-region in style.css
 	})
 	// Closing the window leaves the connection on. The icon in the menu bar or by the clock brings it back.
 	win.RegisterHook(events.Common.WindowClosing, func(e *application.WindowEvent) {
