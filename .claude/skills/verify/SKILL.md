@@ -51,7 +51,7 @@ worse than the old one only shows when both run in turns and a third measurement
 ```bash
 python3 build/test/flows.py
 ```
-About ten minutes. Every line must say PASS. After a change to `extra.go`, `live.go`, `rules.go` or `keep.go` also this one, two minutes, with two
+About three minutes. Every line must say PASS. After a change to `extra.go`, `live.go`, `rules.go` or `keep.go` also this one, two minutes, with two
 far ends of its own whose logs show which tunnel an app, a site and an address took, and what happens when one dies:
 ```bash
 python3 build/test/tunnels.py

@@ -5,7 +5,7 @@
 
 It builds the development server with the race detector and talks to it as the window does. In that mode the app changes
 nothing on the computer: no helper, no proxy setting, no name server. The connections it makes are real, so it needs
-links that work on the present network. Two halves run beside each other, each with a server of its own: about six
+links that work on the present network. Two halves run beside each other, each with a server of its own: about three
 minutes."""
 import base64, ipaddress, json, os, pathlib, re, socket, subprocess, sys, tempfile, threading, time, urllib.parse, urllib.request
 
@@ -243,12 +243,14 @@ if HALF == "search":
     time.sleep(6)
     show("two hostile links do not bring it down with a ping", state()["phase"] == "on")
     do("find", keys=[c["key"] for c in state()["configs"]])
-    time.sleep(20)
-    s = state()
-    show("two hostile links do not bring it down", s["phase"] == "on" and s["find"])
+    time.sleep(20)  # the search may be over by then
+    show("two hostile links do not bring it down", state()["phase"] == "on")
+    do("find", keys=[c["key"] for c in state()["configs"]])
+    time.sleep(3)
+    running = state()["find"]
     do("stopfind")
     s, t = until(lambda s: not s["find"], 10)
-    show("and the search can still be stopped", s, t)
+    show("and a search can still be stopped", running and s, t)
     p.terminate()
     p.wait()
     time.sleep(1)
