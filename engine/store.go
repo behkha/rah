@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 )
@@ -144,12 +145,22 @@ func (s *Store) resolved() map[string]string {
 	return out
 }
 
+// nameless is where Rah on Windows kept all Iranian operators together up to 1.5.0, see operators. The first one that is known by name takes
+// over what is there.
+const nameless = "as0"
+
 // network returns what is kept about an operator, making room for a new one.
 func (d *data) network(id Identity) *Network {
 	n := d.Networks[id.Key]
 	if n == nil {
 		n = &Network{Key: id.Key, Name: id.Name, Color: id.Color}
+		if one := d.Networks[nameless]; one != nil && strings.HasPrefix(id.Key, "as") {
+			n.Picks, n.Pinned = one.Picks, one.Pinned // good enough to connect with. As Checked is empty, a search follows
+		}
 		d.Networks[id.Key] = n
+	}
+	if strings.HasPrefix(id.Key, "as") {
+		delete(d.Networks, nameless)
 	}
 	d.LastKey = id.Key
 	return n

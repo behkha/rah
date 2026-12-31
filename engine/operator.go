@@ -31,6 +31,7 @@ var operators = sync.OnceValues(func() ([]ipRange, map[int]string) {
 	names := map[int]string{}
 	inNames := false
 	for _, line := range strings.Split(iranTable, "\n") {
+		line = strings.TrimSuffix(line, "\r") // git may put them there on Windows: up to 1.5.0 no operator had a number or a name in the build from there
 		if strings.HasPrefix(line, "#") {
 			inNames = inNames || line == "#names"
 			continue
@@ -97,6 +98,9 @@ type Identity struct {
 	IP      string `json:"ip"`
 	Country string `json:"country"`
 }
+
+// Operator names the one an address belongs to.
+func Operator(ip string) string { return identify(ip, "").Name }
 
 func identify(ip, country string) Identity {
 	id := Identity{IP: ip, Country: country}

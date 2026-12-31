@@ -73,6 +73,10 @@ try {
   let s = await until(s => s.network && s.configs.length, 40);
   check("network recognised, configs taken in", !!s, s && `${s.network.name}, ${s.configs.length} configs`);
   check("knows it is on Windows", s?.windows);
+  // This computer is abroad. Up to 1.5.0 the build from here knew no Iranian operator by name, and took all of them for one.
+  const operators = { "2.144.0.1": "Irancell", "5.52.0.1": "Hamrah-e Aval", "2.176.0.1": "Mokhaberat", "192.0.2.1": "Unknown network" };
+  const called = Object.keys(operators).map(a => spawnSync("C:/Program Files/Rah/Rah.exe", ["operator", a], { encoding: "utf8", timeout: 20000 }).stdout.trim());
+  check("knows Iranian operators by their addresses", called.join() === Object.values(operators).join(), called.join(", "));
   check("starts with the computer after a first install", s?.login, ps("(Get-ItemProperty 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Run').rah"));
   check("private import file is gone", !existsSync(`${process.env.APPDATA}/Rah/configs.txt`));
   await shot("1-off"); screen("1-desktop");

@@ -57,6 +57,8 @@ func main() {
 			err = engine.CleanUp(dataDir())
 		case "serve":
 			err = serve()
+		case "operator": // whose an address is. build/test/drive.mjs asks the installed program
+			fmt.Println(engine.Operator(strings.Join(os.Args[2:], " ")))
 		default:
 			err = window(slices.Contains(os.Args, "--hidden"))
 		}
