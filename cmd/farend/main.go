@@ -46,8 +46,9 @@ func main() {
 			in(18080+up, obj{"network": "ws", "wsSettings": obj{"path": "/try"}}),
 			in(18090+up, obj{"network": "xhttp", "xhttpSettings": obj{"path": "/x", "mode": "auto"}}),
 		},
-		// Bound to the real network card, or its own traffic would enter the tunnel it is the far end of.
-		"outbounds": []obj{{"protocol": "freedom", "settings": obj{"domainStrategy": "UseIPv4"}, "streamSettings": obj{"sockopt": obj{"interface": line.Iface}}}},
+		// Bound to the real network card, or its own traffic would enter the tunnel it is the far end of. The core lets nobody reach addresses in
+		// the house through a server; this computer's own is where the pretend GitHub of an update is (build/test/github.mjs).
+		"outbounds": []obj{{"protocol": "freedom", "settings": obj{"domainStrategy": "UseIPv4", "firewall": []obj{{"action": "allow", "ip": []string{line.IP}}}}, "streamSettings": obj{"sockopt": obj{"interface": line.Iface}}}},
 		"dns":       obj{"servers": []any{"https+local://1.1.1.1/dns-query"}},
 	}
 	data, _ := json.Marshal(cfg)

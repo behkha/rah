@@ -4,12 +4,17 @@ import (
 	"context"
 	"crypto/tls"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"io"
 	"net"
 	"net/http"
 	"net/url"
 	"slices"
+	"strings"
 	"time"
+
+	"github.com/miekg/dns"
 )
 
 // greet says whether an address answers a TLS greeting on the plain line. Nearly all that do carry pages; of those that only take a
@@ -41,11 +46,21 @@ var resolvers = []string{"104.16.249.249", "104.16.248.249", "1.1.1.1"}
 
 // lookup finds a name's IPv4 addresses without trusting the local DNS, which answers blocked names with a wrong address.
 func lookup(ctx context.Context, plain dialFunc, name string) []string {
+	if out, err := askOver(ctx, plain, name, dns.TypeA); err == nil {
+		return out
+	}
+	var r net.Resolver
+	out, _ := r.LookupHost(ctx, name)
+	return slices.DeleteFunc(out, func(s string) bool { return !isIP(s) })
+}
+
+// askOver asks for one kind of record over HTTPS, so that nobody on the way can answer instead.
+func askOver(ctx context.Context, dial dialFunc, name string, kind uint16) ([]string, error) {
 	ctx, cancel := context.WithTimeout(ctx, 6*time.Second)
 	defer cancel()
 	for _, r := range resolvers {
-		c := httpClient(func(ctx context.Context, network, _ string) (net.Conn, error) { return plain(ctx, network, r+":443") }, true, 3*time.Second)
-		req, _ := http.NewRequestWithContext(ctx, "GET", "https://cloudflare-dns.com/dns-query?type=A&name="+url.QueryEscape(name), nil)
+		c := httpClient(func(ctx context.Context, network, _ string) (net.Conn, error) { return dial(ctx, network, r+":443") }, true, 3*time.Second)
+		req, _ := http.NewRequestWithContext(ctx, "GET", fmt.Sprintf("https://cloudflare-dns.com/dns-query?type=%d&name=%s", kind, url.QueryEscape(name)), nil)
 		req.Header.Set("Accept", "application/dns-json")
 		res, err := c.Do(req)
 		if err != nil {
@@ -54,7 +69,7 @@ func lookup(ctx context.Context, plain dialFunc, name string) []string {
 		var a struct {
 			Status int
 			Answer []struct {
-				Type int
+				Type uint16
 				Data string
 			}
 		}
@@ -65,15 +80,13 @@ func lookup(ctx context.Context, plain dialFunc, name string) []string {
 		}
 		var out []string
 		for _, x := range a.Answer {
-			if x.Type == 1 {
-				out = append(out, x.Data)
+			if x.Type == kind {
+				out = append(out, strings.Trim(x.Data, `"`))
 			}
 		}
-		return out
+		return out, nil
 	}
-	var r net.Resolver
-	out, _ := r.LookupHost(ctx, name)
-	return slices.DeleteFunc(out, func(s string) bool { return !isIP(s) })
+	return nil, errors.New("no name server answers")
 }
 
 // siteState asks Cloudflare what it says about a domain: "" when all is well, "blocked" when Cloudflare itself has shut

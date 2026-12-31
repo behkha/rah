@@ -184,9 +184,12 @@ func (s Spec) leak(ctx context.Context, line Identity, out *Place, system nameAs
 		}
 	}
 	for _, service := range []leakService{bashWS, ipAPI} {
-		ctx, cancel := context.WithTimeout(ctx, 12*time.Second)
-		seen, err := service(ctx, ask, dial)
+		each, cancel := context.WithTimeout(ctx, 12*time.Second)
+		seen, err := service(each, ask, dial)
 		cancel()
+		if ctx.Err() != nil {
+			return l // the connection has changed meanwhile
+		}
 		if errors.Is(err, errFiltered) {
 			return Leak{State: LeakThere, By: []string{line.Name}, At: l.At}
 		}
@@ -229,7 +232,7 @@ func (x server) on(line Identity, out *Place) bool {
 // Whose a server is, in the words people know. "AS42 Woodynet Inc." is where Quad9 stands.
 var (
 	ownerNumber = regexp.MustCompile(`^AS\d+ `)
-	ownerForm   = regexp.MustCompile(`(?i)[, ]+(llc|inc|ltd|limited|gmbh|corp|b\.?v|s\.?a)\.?$`)
+	ownerForm   = regexp.MustCompile(`(?i)[, ]+(llc|inc|ltd|limited|gmbh|corp|sas|b\.?v|s\.?a)\.?$`)
 	ownerCalled = map[string]string{"cloudflare": "Cloudflare", "woodynet": "Quad9", "cisco opendns": "OpenDNS"}
 )
 
@@ -237,8 +240,12 @@ func (x server) name() string {
 	if own := identify(x.ip, x.country); own.iranian() {
 		return own.Name
 	}
-	owner := ownerForm.ReplaceAllString(ownerNumber.ReplaceAllString(tidyTitle(x.owner), ""), "")
-	return first(ownerCalled[strings.ToLower(owner)], owner, x.ip)
+	return first(ownerName(ownerNumber.ReplaceAllString(x.owner, "")), x.ip)
+}
+
+func ownerName(s string) string {
+	s = ownerForm.ReplaceAllString(tidyTitle(s), "")
+	return first(ownerCalled[strings.ToLower(s)], s)
 }
 
 // leakService has names looked up by ask and tells, over dial, who came with the question.
