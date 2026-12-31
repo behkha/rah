@@ -16,9 +16,11 @@ var cfRanges = prefixes("173.245.48.0/20 103.21.244.0/22 103.22.200.0/22 103.31.
 	"190.93.240.0/20 188.114.96.0/20 197.234.240.0/22 198.41.128.0/17 162.158.0.0/15 104.16.0.0/13 104.24.0.0/14 " +
 	"172.64.0.0/13 131.0.72.0/22")
 
-// scanRanges are the parts that serve websites. The rest mostly carries Cloudflare's own outgoing traffic.
-var scanRanges = prefixes("104.16.0.0/13 104.24.0.0/14 172.64.0.0/14 162.159.0.0/18 162.159.128.0/17 188.114.96.0/22 " +
-	"141.101.112.0/20 108.162.192.0/20 190.93.240.0/20 198.41.192.0/19 173.245.48.0/20")
+// scanRanges are the parts that serve websites. Left out on purpose: 108.162.192.0/20, 162.159.0.0/18, 172.64.32.0/19, 172.65.0.0/16,
+// 173.245.58.0/23 and 198.41.192.0/19. They answer a greeting, often sooner than the others, and then carry no page: 0 of 62 addresses
+// there did, on two operators, and 254 of 258 in these ranges.
+var scanRanges = prefixes("104.16.0.0/13 104.24.0.0/14 172.64.64.0/18 172.64.128.0/17 172.66.0.0/15 162.159.128.0/17 188.114.96.0/22 " +
+	"141.101.112.0/20 190.93.240.0/20 173.245.48.0/21")
 
 func prefixes(s string) []netip.Prefix {
 	var out []netip.Prefix
@@ -28,12 +30,17 @@ func prefixes(s string) []netip.Prefix {
 	return out
 }
 
-func isCloudflare(addr string) bool {
+func isCloudflare(addr string) bool { return within(cfRanges, addr) }
+
+// opensPages says whether an address belongs to the parts that serve websites.
+func opensPages(addr string) bool { return within(scanRanges, addr) }
+
+func within(ranges []netip.Prefix, addr string) bool {
 	a, err := netip.ParseAddr(addr)
 	if err != nil {
 		return false
 	}
-	for _, p := range cfRanges {
+	for _, p := range ranges {
 		if p.Contains(a.Unmap()) {
 			return true
 		}
@@ -70,7 +77,7 @@ func randomEdges(n int) []string {
 }
 
 // knownEdges are Cloudflare addresses from different ranges, so no name lookup is needed (the local DNS may lie).
-var knownEdges = []string{"172.67.97.203", "104.17.38.244", "104.19.57.102", "162.159.140.10", "141.101.113.10", "198.41.200.10"}
+var knownEdges = []string{"172.67.97.203", "104.17.38.244", "104.19.57.102", "162.159.140.10", "141.101.113.10"}
 
 func containsFold(s, sub string) bool {
 	return strings.Contains(strings.ToLower(s), strings.ToLower(sub))

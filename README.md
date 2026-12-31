@@ -43,8 +43,8 @@ Smart App Control turned off (Windows Security, App & browser control), which re
 3. Click **Connect**. On a Mac, macOS asks for your password, so that Rah can cover the whole computer. It asks again only
    when an update changes that part.
 
-Rah goes online with the first config that gets through and looks for a faster one while you use it. That takes a few
-minutes and downloads test files, so think twice on expensive mobile data; **Stop looking** ends it.
+Rah goes online with the first config that gets through and looks for a faster one while you use it. That takes about
+15 seconds and downloads test files, so think twice on expensive mobile data; **Stop looking** ends it.
 
 Closing the window leaves the connection on. Rah stays in the menu bar on a Mac and by the clock on Windows.
 

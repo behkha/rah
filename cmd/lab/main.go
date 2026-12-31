@@ -6,11 +6,17 @@ package main
 import (
 	"fmt"
 	"os"
+	"strconv"
 
 	"rah/engine"
 )
 
 func main() {
+	if os.Getenv("LAB") == "worlds" {
+		times, _ := strconv.Atoi(os.Getenv("TIMES"))
+		engine.LabWorlds(os.Getenv("ONLY"), max(times, 1))
+		return
+	}
 	text := ""
 	for _, f := range os.Args[1:] {
 		if f == "-saver" {

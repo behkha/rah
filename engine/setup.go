@@ -158,87 +158,51 @@ func (l *Link) doors(front, ech bool) (out []Setup) {
 // canMux: the core shares connections itself only for VLESS without a flow and for VMess.
 func (l *Link) canMux() bool { return l.Protocol == "vless" && l.flow == "" || l.Protocol == "vmess" }
 
-// knob is one setting and the values worth comparing.
-type knob struct {
-	name   string
-	values []Setup // the base with this one setting changed
-}
-
-// knobs lists every single-setting change to base that fits the link, for finding what makes a working config faster.
-func (l *Link) knobs(base Setup, front, ech bool) (out []knob) {
-	add := func(name string, change ...func(*Setup)) {
-		k := knob{name: name}
+// knobs lists every change of a single setting to base that fits the link, for finding what makes a working config faster, likeliest
+// first.
+// Mux is not among them. It opens pages sooner and looks fast in every test, but one download that nobody reads on, a paused video for
+// example, then holds up every page in the same connection.
+func (l *Link) knobs(base Setup, front, ech bool) (out []Setup) {
+	add := func(change ...func(*Setup)) {
 		for _, f := range change {
 			s := base
 			if f(&s); s != base {
-				k.values = append(k.values, s)
+				out = append(out, s)
 			}
 		}
-		if len(k.values) > 0 {
-			out = append(out, k)
-		}
 	}
-	if l.canMux() {
-		add("mux", func(s *Setup) { s.Mux = 8 }, func(s *Setup) { s.Mux = 0 }, func(s *Setup) { s.Mux = 32 })
-	}
-	if l.Security == "tls" && !base.H3 && l.Network != "hysteria" {
-		add("hello", func(s *Setup) { s.Hello = "" }, func(s *Setup) { s.Hello = HelloSplit }, func(s *Setup) { s.Hello = HelloTCP },
-			func(s *Setup) { s.Hello = HelloPieces }, func(s *Setup) { s.Hello = HelloSlow })
-		if ech {
-			add("name", func(s *Setup) { s.Name, s.Hello = NameECH, "" }, func(s *Setup) { s.Name = NameCase })
-		} else {
-			add("name", func(s *Setup) { s.Name = NameCase })
-		}
-	}
-	if l.Security == "none" && front && l.Network != "tcp" {
-		add("name", func(s *Setup) { s.Name = "" }, func(s *Setup) { s.Name = NamePort }, func(s *Setup) { s.Name = NameCase })
-	}
-	if (l.Security == "tls" && !base.H3 || l.Security == "reality") && l.Network != "hysteria" {
-		add("look", func(s *Setup) { s.Look = "" }, func(s *Setup) { s.Look = "firefox" }, func(s *Setup) { s.Look = "safari" })
+	hides := l.Security == "tls" && !base.H3 && l.Network != "hysteria"
+	if hides && ech {
+		add(func(s *Setup) { s.Name, s.Hello = NameECH, "" })
 	}
 	if l.Network == "xhttp" {
-		add("mode", func(s *Setup) { s.Mode = "stream-up" }, func(s *Setup) { s.Mode = "packet-up" }, func(s *Setup) { s.Mode = "stream-one" })
+		add(func(s *Setup) { s.Pool = 8 })
 		if l.Security == "tls" && front {
-			add("http", func(s *Setup) { s.H3, s.Hello = true, "" })
+			add(func(s *Setup) { s.H3, s.Hello = true, "" })
 		}
-		add("pool", func(s *Setup) { s.Pool = 1 }, func(s *Setup) { s.Pool = 8 })
 	}
 	if front && l.Security == "tls" {
-		var ports []func(*Setup)
 		for _, p := range []int{443, 2053, 2083, 2087, 2096, 8443} {
 			if p != l.Port {
-				ports = append(ports, func(s *Setup) { s.Port = p })
+				add(func(s *Setup) { s.Port = p })
 			}
 		}
-		add("port", ports...)
+	}
+	if hides {
+		add(func(s *Setup) { s.Hello = "" }, func(s *Setup) { s.Hello = HelloSplit }, func(s *Setup) { s.Hello = HelloTCP },
+			func(s *Setup) { s.Hello = HelloPieces }, func(s *Setup) { s.Hello = HelloSlow }, func(s *Setup) { s.Name = NameCase })
+	}
+	if l.Security == "none" && front && l.Network != "tcp" {
+		add(func(s *Setup) { s.Name = "" }, func(s *Setup) { s.Name = NamePort }, func(s *Setup) { s.Name = NameCase })
+	}
+	if l.Network == "xhttp" {
+		add(func(s *Setup) { s.Mode = "stream-up" }, func(s *Setup) { s.Mode = "packet-up" }, func(s *Setup) { s.Mode = "stream-one" },
+			func(s *Setup) { s.Pool = 1 })
+	}
+	if (l.Security == "tls" && !base.H3 || l.Security == "reality") && l.Network != "hysteria" {
+		add(func(s *Setup) { s.Look = "" }, func(s *Setup) { s.Look = "firefox" }, func(s *Setup) { s.Look = "safari" })
 	}
 	return out
-}
-
-// take copies the setting a knob turned from one setup into another.
-func (s Setup) take(name string, from Setup) Setup {
-	switch name {
-	case "mux":
-		s.Mux = from.Mux
-	case "hello":
-		s.Hello = from.Hello
-	case "name":
-		s.Name = from.Name
-		if from.Name == NameECH {
-			s.Hello = ""
-		}
-	case "look":
-		s.Look = from.Look
-	case "mode":
-		s.Mode = from.Mode
-	case "http":
-		s.H3, s.Hello = from.H3, from.Hello
-	case "pool":
-		s.Pool = from.Pool
-	case "port":
-		s.Port = from.Port
-	}
-	return s
 }
 
 // mixCase writes a name with every other letter large. Names are the same to a server either way.

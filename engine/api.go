@@ -207,7 +207,7 @@ func (a *App) State() View {
 		}
 		seen[c.Key] = true
 		v.Configs = append(v.Configs, ConfView{Key: c.Key, Name: c.Name, State: state, Down: m.Down, Up: m.Up, Open: m.Open,
-			Drops:   m.Fails > 0 || m.Stall > 0,
+			Drops:   m.Fails > 0,
 			Current: a.now != nil && a.phase == On && a.now.Config == c.Key, Pinned: n.Pinned == c.Key, Setup: setups[c.Key], Other: elsewhere[c.Key],
 			Sub: c.Link.Sub, Land: c.Land, Kind: c.Link.Kind(), Chosen: chosen[c.Key], Ping: a.pings[c.Key].ms, Pinging: a.pings[c.Key].wait})
 	}

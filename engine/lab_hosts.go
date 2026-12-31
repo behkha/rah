@@ -49,7 +49,7 @@ func LabHosts(text string) {
 	refusing := &source{url: "https://hel1-speed.hetzner.com/no-such-file"}
 	sources = append([]*source{refusing}, sources...)
 	for i := range 2 * len(sources) {
-		try(fmt.Sprintf("turn %d", i+1), func() io.ReadCloser { return fetch(ctx, c, 0, megabyte/10) })
+		try(fmt.Sprintf("turn %d", i+1), func() io.ReadCloser { return fetch(ctx, c, i, 0, megabyte/10) })
 	}
 	fmt.Println("the refusing host rests for", refusing.bad.Load()-time.Now().Unix(), "s; the others:")
 	for _, s := range sources[1:] {

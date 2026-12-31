@@ -34,9 +34,18 @@ gofmt -l . ; go vet . ./engine && GOOS=windows go vet . ./engine && GOMAXPROCS=5
 ```bash
 GOMAXPROCS=5 go build -tags lab -ldflags='-s -w' -o /tmp/rah-lab ./cmd/lab
 LAB=pass /tmp/rah-lab configs.txt     # which configs get through, three times: the same ones each time
-/tmp/rah-lab configs.txt              # a full search with every trial
+/tmp/rah-lab configs.txt              # a full search and what each route in it was worth: about 12 s with nine configs
+GODEBUG=x509usefallbackroots=1 LAB=worlds TIMES=3 /tmp/rah-lab    # searches on twelve made-up lines, a minute and a half, no line needed
 LABDNS=google LAB=names /tmp/rah-lab configs.txt    # names as programs get them: no 10.10.34.x for YouTube
 ```
+A change to `search.go` or `measure.go` always needs the made-up lines: throttled addresses, choked uploads, a poor line or a list of
+120 servers are never all there on the real one. For each it says how much worse the pick is than the best there is. Up to 15 % is
+right, 25 % on "list", 30 % on "poor". Luck decides one search in four on "fading" and one in thirty on "address". So one bad search
+proves nothing, but one that finds nothing is always a fault: run `ONLY=poor TIMES=24` as well. Compare before and after at the same
+moment, because the load on the computer changes the results. `SHOW=1` prints what each route was worth.
+
+On the real line two searches do not find the same speed: it changed by a factor of five within the hour. Whether a new search picks
+worse than the old one only shows when both run in turns and a third measurement compares their winners, one after the other.
 
 ## 3. What people do, without touching the computer's settings
 ```bash

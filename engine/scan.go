@@ -9,90 +9,20 @@ import (
 	"net/http"
 	"net/url"
 	"slices"
-	"strconv"
-	"sync"
 	"time"
 )
 
-type edgeResult struct {
-	addr string
-	ms   float64
-	lost int
-}
-
-// scanEdges measures how well each address answers on the plain line: three short connects, one of them with a TLS
-// hello when the port carries TLS. It calls each once per finished address and returns the good ones, best first.
-func scanEdges(ctx context.Context, line Line, addrs []string, port int, secure bool, workers int, each func(done, good int)) []edgeResult {
-	jobs := make(chan string)
-	var mu sync.Mutex
-	var good []edgeResult
-	done := 0
-	var wg sync.WaitGroup
-	for range workers {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			for a := range jobs {
-				r, ok := pingEdge(ctx, line, a, port, secure)
-				mu.Lock()
-				done++
-				if ok {
-					good = append(good, r)
-				}
-				if each != nil {
-					each(done, len(good))
-				}
-				mu.Unlock()
-			}
-		}()
+// greet says whether an address answers a TLS greeting on the plain line. Nearly all that do carry pages; of those that only take a
+// connection many do not. One connection for each address: with three, at many addresses at once, a home router loses most of them.
+func greet(ctx context.Context, line Line, addr string) bool {
+	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
+	c, err := line.Dial(ctx, "tcp", net.JoinHostPort(addr, "443"))
+	if err != nil {
+		return false
 	}
-feed:
-	for _, a := range addrs {
-		select {
-		case jobs <- a:
-		case <-ctx.Done():
-			break feed
-		}
-	}
-	close(jobs)
-	wg.Wait()
-	slices.SortFunc(good, func(a, b edgeResult) int {
-		if a.lost != b.lost {
-			return a.lost - b.lost
-		}
-		return int(a.ms*10) - int(b.ms*10)
-	})
-	return good
-}
-
-func pingEdge(ctx context.Context, line Line, addr string, port int, secure bool) (edgeResult, bool) {
-	r := edgeResult{addr: addr}
-	var times []float64
-	for i := range 3 {
-		if ctx.Err() != nil {
-			return r, false
-		}
-		cctx, cancel := context.WithTimeout(ctx, 1500*time.Millisecond)
-		t0 := time.Now()
-		c, err := line.Dial(cctx, "tcp", net.JoinHostPort(addr, strconv.Itoa(port)))
-		if err == nil {
-			times = append(times, float64(time.Since(t0).Microseconds())/1000)
-			if i == 0 && secure {
-				t := tls.Client(c, &tls.Config{ServerName: "www.cloudflare.com", InsecureSkipVerify: true})
-				err = t.HandshakeContext(cctx)
-			}
-			c.Close()
-		}
-		cancel()
-		if err != nil {
-			if i == 0 {
-				return r, false // most addresses that fail once keep failing; do not spend six seconds on them
-			}
-			r.lost++
-		}
-	}
-	r.ms = median(times)
-	return r, r.lost < 2
+	defer c.Close()
+	return tls.Client(c, &tls.Config{ServerName: "www.cloudflare.com", InsecureSkipVerify: true}).HandshakeContext(ctx) == nil
 }
 
 // plainWay opens connections on the physical line, with the TLS hello split so that a name filter does not see it.

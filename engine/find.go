@@ -157,8 +157,11 @@ func (a *App) search(again, asked bool) *finding {
 		configs = append(slices.Clip(configs), c) // a copy: the list may be the app's own
 		return true
 	}
-	if a.phase == On && a.now != nil && add(a.now.Config) && asked {
-		f.along = a.now.Config
+	var now *Pick
+	if a.phase == On && a.now != nil {
+		if now = a.now; add(now.Config) && asked {
+			f.along = now.Config
+		}
 	}
 	if again {
 		for _, p := range n.Picks[:min(4, len(n.Picks))] {
@@ -166,7 +169,7 @@ func (a *App) search(again, asked bool) *finding {
 		}
 	}
 	f.looks = configs
-	s := newSearch(a.line, a.plain.Dial, configs, n, a.line.Kind == "mobile" || byVolume[f.key])
+	s := newSearch(a.line, a.plain.Dial, configs, n, now, a.line.Kind == "mobile" || byVolume[f.key])
 	s.report = func(p Progress) {
 		if !f.over() {
 			a.set(func() { a.progress = &p })
@@ -225,6 +228,7 @@ func (a *App) runSearch(ctx context.Context, f *finding, s *search, n Network) {
 	}
 	picks = slices.DeleteFunc(picks, func(p Pick) bool { return a.has(p.Config) == nil }) // removed meanwhile
 	note("search: done in %.0f s, %d routes work, %d configs silent", time.Since(t0).Seconds(), len(picks), len(dead))
+	note("search: %s", s.said())
 	for i, p := range picks[:min(3, len(picks))] {
 		note("search: no. %d is %s, page %.2f s, down %.0f, up %.0f Mbit/s, %d of %d pages missing", i+1, a.words(p), p.M.Open, p.M.Down, p.M.Up, p.M.Fails, p.M.Tries)
 	}

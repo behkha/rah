@@ -38,7 +38,8 @@ function when(iso) {
   const days = Math.round((day(n) - day(d)) / 864e5), time = d.toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" });
   return days === 0 ? `today ${time}` : days === 1 ? `yesterday ${time}` : d.toLocaleDateString("en-GB", { day: "numeric", month: "long" });
 }
-const left = s => s > 90 ? `${Math.ceil(s / 60)} minutes left` : s > 45 ? "1 minute left" : "nearly done";
+const fives = s => 5 * Math.max(1, Math.round(s / 5)); // seconds nobody has to count
+const left = s => s > 90 ? `${Math.ceil(s / 60)} minutes left` : s > 55 ? "1 minute left" : s > 3 ? `${fives(s)} seconds left` : "nearly done";
 const lineName = { wifi: "this Wi-Fi", cable: "this cable", mobile: "this phone" };
 
 // ---- home ----
@@ -75,7 +76,7 @@ function home() {
     [...$("prog").children].forEach((x, i) => x.style.setProperty("--w", `${Math.round(S.find.parts[i] * 100)}%`));
   }
   const w = S.now, has = w && (w.down > 0 || w.open > 0);
-  fact("down", has ? speed(w.down) : "", "Mbit/s"); fact("up", has ? speed(w.up) : "", "Mbit/s"); fact("open", has ? secs(w.open) : "", "s");
+  fact("down", has ? speed(w.down) : "", "Mbit/s"); fact("up", has && w.up > 0 ? speed(w.up) : "", "Mbit/s"); fact("open", has ? secs(w.open) : "", "s");
   const passed = S.find?.rows.filter(r => !["waiting", "trying", "silent"].includes(r.state)).length;
   text("cfg", w?.name ?? (S.phase === "connecting" && S.find ? `${passed} of ${S.find.rows.length} passed so far` : none ? "" : `${S.configs.length} configs`));
   $("toconfigs").parentNode.hidden = none; $("facts").hidden = none; $("tophone").hidden = !w;
@@ -306,8 +307,8 @@ function choose() {
   tickRows($("ticks"));
   const take = which => () => { ticks = new Set(keys(S.configs.filter(which))); draw(); };
   keep($("quick"), () => $("quick").replaceChildren(button("sbtn", "All", take(() => true)), ...(S.configs.some(answers) ? [button("sbtn", "Answered", take(answers))] : []), button("sbtn", "None", take(() => false))));
-  const mins = Math.max(1, Math.round((S.takes[0] + S.takes[1] * on.length) / 60)), cur = S.configs.find(c => c.current);
-  text("takes", !online() ? "There is no internet at the moment." : !on.length ? "Tick at least one." : `Takes about ${mins === 1 ? "a minute" : `${mins} minutes`}.${cur && !on.includes(cur) ? ` ${cur.name} runs along, to compare.` : ""}`);
+  const takes = S.takes[0] + S.takes[1] * on.length, cur = S.configs.find(c => c.current);
+  text("takes", !online() ? "There is no internet at the moment." : !on.length ? "Tick at least one." : `Takes about ${takes > 90 ? `${Math.round(takes / 60)} minutes` : takes > 55 ? "a minute" : `${fives(takes)} seconds`}.${cur && !on.includes(cur) ? ` ${cur.name} runs along, to compare.` : ""}`);
   $("dofind").disabled = !on.length || !online();
   text("dofind", on.length === 1 ? "Test this one" : on.length ? `Find the best of ${on.length}` : "Find the best");
 }
