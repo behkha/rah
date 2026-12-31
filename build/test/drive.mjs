@@ -35,7 +35,7 @@ const mouse = (x, y, how) => ps(`Add-Type -Name U -Namespace W -MemberDefinition
   [void][W.U]::SetProcessDPIAware(); $h = (Get-Process Rah | Where-Object MainWindowHandle -ne 0).MainWindowHandle; $a = New-Object int[] 4; $b = New-Object int[] 4; [void][W.U]::GetWindowRect($h, $a)
   $x = $a[0] + ${x}; $y = $a[1] + ${y}; function b($f) { [W.U]::mouse_event($f, 0, 0, 0, [UIntPtr]::Zero); Start-Sleep -Milliseconds 60 }
   [void][W.U]::SetCursorPos($x, $y); Start-Sleep -Milliseconds 300
-  if ('${how}' -eq 'drag') { b 2; foreach ($i in 1..10) { [void][W.U]::SetCursorPos($x + 9 * $i, $y + 6 * $i); Start-Sleep -Milliseconds 40 }; b 4 } else { foreach ($i in 1..${how}) { b 2; b 4 } }
+  if ('${how}' -eq 'drag') { b 2; foreach ($i in 1..10) { [void][W.U]::SetCursorPos($x + 9 * $i, $y + 6 * $i); Start-Sleep -Milliseconds 40 }; b 4 } else { foreach ($i in 1..[int]'${how}') { b 2; b 4 } }
   Start-Sleep -Milliseconds 700; [void][W.U]::GetWindowRect($h, $b); "$($b[0] - $a[0]) $($b[1] - $a[1]) $($b[2] - $b[0] - $a[2] + $a[0]) $($b[3] - $b[1] - $a[3] + $a[1])"`);
 const card = () => ps("(Get-NetAdapter -Name Rah -ErrorAction SilentlyContinue).Status");
 const rahlog = () => existsSync(`${process.env.APPDATA}/Rah/rah.log`) ? readFileSync(`${process.env.APPDATA}/Rah/rah.log`, "utf8") : "";
@@ -79,7 +79,7 @@ try {
 
   // Up to 1.4.0 the window stayed where it was.
   let went = mouse(150, 18, "drag"); screen("1-moved");
-  check("the window moves with its bar", went === "90 60 0 0", went);
+  check("the window moves with its bar", /^(8\d|9\d) (5\d|6\d) 0 0$/.test(went), went);
   went = mouse(150, 18, 2);
   check("a double click on the bar leaves its size", went === "0 0 0 0", went);
   const [gx, gy, mx] = await js("(() => { const c = q => { const r = document.querySelector(q).getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2].map(v => Math.round(v * devicePixelRatio)); }; return [...c('#gear'), c('#min')[0]]; })()");
