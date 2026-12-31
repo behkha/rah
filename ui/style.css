@@ -78,6 +78,8 @@ button:disabled { opacity: .45; }
 .tiles .field { margin: 0; padding: 4px 22px; justify-content: center; text-align: start; } .tiles.two .field { padding: 4px 16px; }
 .tiles .t { flex: none; font-size: 34px; line-height: 1.2; font-weight: 450; letter-spacing: -.02em; } .tiles.two .t, .tiles.low .t { font-size: 20px; letter-spacing: -.01em; }
 .tiles .u { flex: none; display: flex; align-items: center; gap: 8px; font-size: 15px; } .tiles.two .u, .tiles.low .u { font-size: 13px; gap: 6px; } .tiles .t, .tiles .u span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tiles .u { width: 100%; } .tiles .flag { width: 18px; height: 18px; box-shadow: 0 0 0 1.5px color-mix(in oklab, currentColor 30%, transparent); } .tiles .u .ip { font-size: 13px; font-weight: 400; }
+.dns { display: flex; align-items: center; gap: 4px; margin-inline-start: auto; flex: none; } .dns .ic { width: 14px; height: 14px; } .dns.bad { background: var(--wait-t); color: var(--wait-k); border-radius: var(--rf); padding: 1px 7px 1px 5px; }
 .lo { flex: none; padding: 18px 20px 14px; display: grid; gap: 12px; }
 .facts { display: grid; grid-template-columns: repeat(3, 1fr); margin: 0; }
 .facts div { display: flex; flex-direction: column; }

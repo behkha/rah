@@ -38,6 +38,8 @@ type Note struct {
 type App struct {
 	store   *Store
 	Changed func() // called after every change; must not block
+	// Replaced is called when another version has taken this one's place. It has to end the program, or leaves that to the installer.
+	Replaced func()
 
 	wake  chan struct{}       // tells keep to look again
 	peek  chan struct{}       // tells watchLine to look now
@@ -73,6 +75,7 @@ type App struct {
 	now       *Pick
 	covers    string               // what the running connection covers: whole, browsers
 	sides     map[string]sideShown // how its extra tunnels do, by way
+	ends      map[string]sideEnd   // where those come out
 	lent      map[string]bool      // those that shall use the main one until they find a way
 	port      int                  // its local port for what the app itself asks for
 	runs      Spec                 // the connection itself
@@ -87,6 +90,7 @@ type App struct {
 	rechecks  time.Time
 	subsTry   time.Time
 	update    *update
+	renewed   bool // this is the first start of a new version
 }
 
 // NewApp opens the store in dir. Nothing on the computer is touched before Run.
@@ -96,7 +100,7 @@ func NewApp(dir string) (*App, error) {
 		return nil, err
 	}
 	journal.path = filepath.Join(dir, "rah.log")
-	a := &App{store: s, phase: Off, called: map[string]string{}, pings: map[string]pong{}, update: &update{}, wake: make(chan struct{}, 1), peek: make(chan struct{}, 1), gone: make(chan struct{})}
+	a := &App{store: s, phase: Off, called: map[string]string{}, pings: map[string]pong{}, ends: map[string]sideEnd{}, update: &update{}, wake: make(chan struct{}, 1), peek: make(chan struct{}, 1), gone: make(chan struct{})}
 	s.read(func(d *data) {
 		for _, n := range d.Networks {
 			for _, p := range n.Picks { // from an earlier run, under the names of that time

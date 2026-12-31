@@ -2,10 +2,11 @@
 Unicode true
 !include MUI2.nsh
 !include LogicLib.nsh
+!include FileFunc.nsh
 !define NAME "Rah"
 !define UNKEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\Rah"
 !ifndef VERSION
-  !define VERSION "1.5.0"
+  !define VERSION "1.6.0"
 !endif
 Name "${NAME}"
 OutFile "..\dist\Rah-Setup.exe"
@@ -20,6 +21,7 @@ BrandingText " "
 !define MUI_FINISHPAGE_RUN_TEXT "Open Rah"
 !define MUI_FINISHPAGE_RUN_FUNCTION OpenApp
 !insertmacro MUI_PAGE_INSTFILES
+!define MUI_PAGE_CUSTOMFUNCTION_PRE NoClickForUpdate
 !insertmacro MUI_PAGE_FINISH
 !insertmacro MUI_UNPAGE_CONFIRM
 !insertmacro MUI_UNPAGE_INSTFILES
@@ -35,8 +37,29 @@ Function OpenApp
   Exec '"$WINDIR\explorer.exe" "$SMPROGRAMS\Rah.lnk"'
 FunctionEnd
 
+; Rah starts this itself with /UPDATE when the person has clicked "Update" in it. The window then only shows how far it is, and Rah is opened
+; again at the end without a click. Started by hand it is the same installer as ever.
+Var Update
 Function .onInit
   SetRegView 64
+  ${GetParameters} $0
+  ClearErrors
+  ${GetOptions} $0 "/UPDATE" $1
+  ${IfNot} ${Errors}
+    StrCpy $Update 1
+  ${EndIf}
+FunctionEnd
+
+Function NoClickForUpdate
+  ${If} $Update == 1
+    Abort ; skips the last page
+  ${EndIf}
+FunctionEnd
+
+Function .onInstSuccess
+  ${If} $Update == 1
+    Call OpenApp
+  ${EndIf}
 FunctionEnd
 
 Function un.onInit

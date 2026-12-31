@@ -10,7 +10,8 @@ import (
 // installer is the file on GitHub for this system.
 const installer = "Rah-Setup.exe"
 
-// runInstaller starts the installer, for which Windows asks once. It ends this app itself, exchanges it and opens it again.
+// runInstaller starts the installer, for which Windows asks once. It ends this app itself, exchanges it and opens it again. Told that it is
+// an update it waits for no click.
 func runInstaller(file, hash string) error {
 	name, err := windows.UTF16PtrFromString(file)
 	if err != nil {
@@ -28,10 +29,14 @@ func runInstaller(file, hash string) error {
 		return err
 	}
 	verb, _ := windows.UTF16PtrFromString("runas")
-	if err := windows.ShellExecute(0, verb, name, nil, nil, windows.SW_SHOWNORMAL); errors.Is(err, windows.ERROR_CANCELLED) {
+	args, _ := windows.UTF16PtrFromString("/UPDATE")
+	if err := windows.ShellExecute(0, verb, name, args, nil, windows.SW_SHOWNORMAL); errors.Is(err, windows.ERROR_CANCELLED) {
 		return ErrDeclined
 	} else if err != nil {
 		return err
 	}
 	return nil
 }
+
+// tookPlace has nothing to do here: the installer leaves nothing of the version before.
+func tookPlace() {}

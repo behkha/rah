@@ -6,7 +6,7 @@ Rah connects a Mac or a Windows 11 computer through your own proxy configs. It s
 config with the settings that suit it there, connects with the fastest and remembers it. On another network it does the
 same again by itself.
 
-![Rah connected on Irancell, and its configs in tabs with speeds and pings. The configs are examples.](docs/window.png)
+![Rah connected on Irancell, from Iran to Germany without a DNS leak, and its configs in tabs with speeds and pings. All of it is an example.](docs/window.png)
 
 Rah comes without a server. You need a config link (`vless`, `vmess`, `trojan`, `hysteria2` or `ss`) or the `https://`
 address of a subscription, from a server of your own or from someone who shares theirs with you.
@@ -48,12 +48,28 @@ Rah goes online with the first config that gets through and looks for a faster o
 
 Closing the window leaves the connection on. Rah stays in the menu bar on a Mac and by the clock on Windows.
 
+## What the first page tells
+
+- **Two addresses with a line between them:** on the left your own, as your operator gave it to you, on the right the one sites see while
+  you are connected. Each has its country and flag.
+- **The mark on the line** says who hears which sites you look up. Click it for whose servers answered, and to check again.
+  - *No DNS leak*: nobody on your line does.
+  - *DNS leak*: your operator's servers were asked, past the tunnel. **Connect again** mostly ends it. Another VPN app that is on can be the
+    cause as well.
+  - *DNS skips the tunnel*: you chose a DNS server of your own that is reached past the tunnel, so your operator can read along. With **DNS**
+    on **Automatic** it cannot.
+  - *DNS not checked*: the services that can tell gave no answer.
+- In the mode **System Proxy** the mark speaks of browsers only, and in **Proxy** there is none: each program looks names up its own way.
+- Names of Iranian sites, and of sites you sent past the tunnel yourself, are looked up on your own line, like the sites themselves.
+
 ## Many configs
 
-![The configs of one subscription with their pings, and the choice of what to test. The configs are examples.](docs/groups.png)
+![A search among the configs of six subscriptions, and the choice of what to test. The configs are examples.](docs/groups.png)
 
 - **All configs** gives every subscription a tab, or every country or type. The arrow at the end of the row shows all tabs at
   once. The country comes from the config’s name.
+- **Search** finds configs by name, country, type or subscription, in all tabs at once. Several words narrow it down: `germany grpc`. Just
+  start typing on that page. **Ping** and **Find the best of these** then take what was found.
 - **Ping** shows within seconds which configs answer and how long the way there and back is: of the open tab or of a single
   one. It says nothing about speed, and one that does not answer may still work: only a search tries every setting.
 - **Mode**, in the settings: **VPN** covers every app. **System Proxy** covers browsers and other apps that follow the system's proxy.
@@ -74,7 +90,8 @@ it, or nowhere. Each way is a group. Add to it what should go there, or click an
   best of them, by the results of the searches, and moves to the next when one dies. With one tick it always uses that one.
   Configs you left out of the searches have no results and count last.
   Two configs of the same server show sites the same address.
-- Every extra tunnel has a field of its own on the first page. When it finds no way through, its apps and sites have no
+- Every extra tunnel has a field of its own on the first page, with the country it comes out in and whether its names leak: those of its
+  sites are looked up inside it, those of its apps like everybody else's. When it finds no way through, its apps and sites have no
   internet until it does, so that nothing turns up from another address. **Use the main tunnel** helps out for the time being,
   and **If a tunnel fails, use the main one** in the settings does so always.
 - An extra tunnel only runs while the main one is connected, and refuses HTTP/3, so that browsers take the quicker way at once.
@@ -104,15 +121,17 @@ it, or nowhere. Each way is a group. Add to it what should go there, or click an
 - Rah asks Cloudflare for your public address to see which operator you are on, and public DNS servers for names. Speed is
   measured through your configs, with test files from CacheFly, Google, kernel.org and Mozilla and uploads to Cloudflare.
   While it is connected it opens an empty page at Google every 15 seconds, and once a minute one at Google or Cloudflare,
-  to see that the connection works. A ping opens that page at Google through each config. Once a day it asks GitHub for the
+  to see that the connection works. A ping opens that page at Google through each config. After
+  connecting, and when you look at the window later on, it asks Cloudflare through the tunnel where it comes out, looks up a made-up name
+  and asks bash.ws, or else ip-api.com, whose servers came with the question. Once a day it asks GitHub for the
   newest version of itself, through your config while it is connected. Each extra tunnel is checked the same way every 15 seconds.
 - If the connection drops or a site stays dead, `rah.log` in the folder of your links (see [Remove it](#remove-it)) says what
   happened. It holds no links, keys, server addresses or visited sites, so you can send it to whoever helps you.
 - A config link works like a password. Never post one, not even in an issue here.
-- When a newer version is out, **Update** appears at the top. It shows what is new and downloads it when you say so, goes on
-  where a download broke off, compares the file with the fingerprint GitHub has for it and hands it to the system: on Windows
-  the installer opens, on a Mac you drag Rah to Applications as the first time. Your configs stay. You can turn the looking off
-  in the settings.
+- When a newer version is out, **Update** appears at the top. It shows what is new. One more click does the rest: Rah downloads it, goes on
+  where a download broke off, compares the file with the fingerprint GitHub has for it, takes its own place and opens again, connected as
+  before. You are offline for about ten seconds, and Windows asks for permission once. Your configs stay. On a Mac a version that does not
+  run there does not get the place, and one that ends at once gives it back. You can turn the looking off in the settings.
 
 ## Remove it
 
@@ -131,7 +150,8 @@ to the Trash. Your links stay in `~/Library/Application Support/Rah` until you d
   - `link.go`, `setup.go`, `outbound.go`: what a link says, which settings to try on it, what the core gets.
   - `measure.go`, `search.go`, `find.go`: one trial, a whole search, searches beside a running connection and what they look at.
   - `ping.go`: whether configs answer, and how long the way is.
-  - `update*.go`: a newer version of the app, from the question to the installer.
+  - `update*.go`: a newer version of the app, from the question to taking this one's place.
+  - `outside.go`: where a connection comes out, and who hears the names.
   - `app.go`, `keep.go`, `live.go`: following the network, holding the connection to what the person wants, the tunnel.
   - `rules.go`, `owner*.go`: apps, sites and addresses with a way of their own, and which app a connection is from.
   - `extra.go`: tunnels beside the main one, from the wish to the check whether pages come through.
@@ -145,14 +165,14 @@ to the Trash. Your links stay in `~/Library/Application Support/Rah` until you d
 
 Build for this Mac: `build/mac.sh`, result in `dist/Rah.app`. For every Mac, with the disk image: `build/mac.sh release`.
 The Windows installer is built and tried out by `.github/workflows/windows.yml` on every push; `build/test/drive.mjs` is
-the test, `cmd/farend` its throwaway server. After a change to `go.mod` run `build/licenses.sh`.
+the test, `cmd/farend` its throwaway server and `build/test/github.mjs` the pretend GitHub its update comes from. After a change to `go.mod` run `build/licenses.sh`.
 
-How to check a change and how to release: `.claude/skills/verify/SKILL.md`.
+How to check a change and how to release: `.claude/skills/verify/SKILL.md`. The pictures here come from `node docs/pictures.mjs`.
 
 A `configs.txt` beside the app (Mac) or beside the installer (Windows) is taken in at the first start. Never commit one.
 
 ## Licence
 
 [MIT](LICENSE). Rah uses Xray-core (MPL-2.0), Wails (MIT), Wintun (its own licence, in the installer), qrcode-generator
-(MIT) and the IP-to-operator table of iptoasn.com (public domain). All of them, with their licences:
+(MIT), circle-flags (MIT) and the IP-to-operator table of iptoasn.com (public domain). All of them, with their licences:
 [THIRD-PARTY-LICENSES.txt](THIRD-PARTY-LICENSES.txt).

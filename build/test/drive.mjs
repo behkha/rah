@@ -1,7 +1,8 @@
 // Drives the installed app through its own window, over the browser debugging port, and checks what the computer does.
 import { execFileSync, spawnSync } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
-import { readFileSync, writeFileSync, existsSync, mkdirSync, rmSync } from "node:fs";
+import { copyFileSync, readFileSync, writeFileSync, existsSync, rmSync } from "node:fs";
+import { github } from "./github.mjs";
 const dir = process.argv[2], out = [];
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 const ps = c => { const r = spawnSync("powershell", ["-NoProfile", "-Command", c], { encoding: "utf8" }); return (r.stdout + r.stderr).trim(); };
@@ -27,6 +28,7 @@ const shot = async n => { const r = await send("Page.captureScreenshot", { forma
 const screen = n => ps(`Add-Type -AssemblyName System.Windows.Forms,System.Drawing; $b=[System.Windows.Forms.Screen]::PrimaryScreen.Bounds; $i=New-Object System.Drawing.Bitmap $b.Width,$b.Height; [System.Drawing.Graphics]::FromImage($i).CopyFromScreen($b.Location,[System.Drawing.Point]::Empty,$b.Size); $i.Save('${dir}\\${n}.png')`);
 const state = () => js(`fetch("/api/state").then(r=>r.json())`);
 const until = async (f, secs) => { for (let i = 0; i < secs * 2; i++) { const s = await state(); if (s && f(s)) return s; await sleep(500); } return null; };
+const ask = q => js(`fetch("/api/do",{method:"POST",headers:{"X-Rah":"1","Content-Type":"application/json"},body:JSON.stringify(${JSON.stringify(q)})}).then(r=>r.json())`);
 const press = sel => js(`document.querySelector(${JSON.stringify(sel)}).click()`);
 const start = () => ps(`$env:RAH_DEBUG_PORT='9333'; (New-Object -ComObject Shell.Application).MinimizeAll(); Start-Process 'C:\\Program Files\\Rah\\Rah.exe'`);
 // With the real mouse: page events over the debugging port do not move a window. Presses at x, y in the window, goes 90 to the right and
@@ -96,7 +98,13 @@ try {
   await press("#main");
   s = await until(s => s.phase === "on", 90);
   check("connects", !!s, s ? s.now?.name : JSON.stringify((await state())?.note));
-  await sleep(1500); await shot("2-on"); screen("2-desktop");
+  await until(s => s.there && s.leak && s.leak.state !== "asking", 30); s = await state(); await sleep(700); await shot("2-on"); screen("2-desktop");
+  // Here the far end is this computer, so both ends are the same place. Their flags have to be there: Windows draws none by itself.
+  const ends = await js(`(async () => { const t = q => document.querySelector(q).textContent, shown = async q => { const u = getComputedStyle(document.querySelector(q)).backgroundImage.slice(5, -2), i = new Image(); i.src = u; try { await i.decode(); return i.naturalWidth > 0; } catch { return false; } }; return [t("#hereip"), t("#hereland"), await shown("#hereflag"), t("#thereip"), t("#thereland"), await shown("#thereflag"), t("#leaktext")]; })()`);
+  check("the first page shows both ends with address, country and flag", /^\d+\.\d+/.test(ends[0]) && !!ends[1] && ends[2] && ends[3] === ends[0] && ends[4] === ends[1] && ends[5], ends.map((e, i) => i % 3 ? e : "<address>").join(", "));
+  check("no DNS leak: the names are asked for at the far end", s?.leak?.state === "none" && s.leak.by.includes("Cloudflare") && ends[6] === "No DNS leak", JSON.stringify(s?.leak));
+  const lineDNS = s?.ownDns?.[0];
+  check("other programs cannot ask the line's own name server past it", !/\d+\.\d+/.test(ps(`(Resolve-DnsName www.wikipedia.org -Type A -Server ${lineDNS} -DnsOnly -QuickTimeout -ErrorAction SilentlyContinue).IPAddress`)));
   check("virtual network card is up", card() === "Up", card());
   const names = ps("@((Get-DnsClientServerAddress -InterfaceAlias Rah -AddressFamily IPv4).ServerAddresses)[0]");
   check("names are asked through it", names === "172.19.0.6", names);
@@ -158,6 +166,10 @@ try {
   check("the code for a phone names the network and the config", !hidden && drawn && net === s?.network?.name && s.configs.some(c => c.name === cfg), `${net}, ${cfg}`);
   await press("#back"); await sleep(300);
   await press("#toconfigs"); await sleep(600); await shot("3-configs");
+  const typed = async t => { await js(`(() => { const i = document.querySelector("#cfind"); i.value = ${JSON.stringify(t)}; i.dispatchEvent(new Event("input", { bubbles: true })); })()`); await sleep(300); return js("[...document.querySelectorAll('#list .cf .n')].map(e => e.textContent)"); };
+  got = await typed("TRY web"); await shot("3-search");
+  check("the search in the list finds a config by its type", got?.join() === "try ws", got?.join("; "));
+  check("and shows all again without it", (await typed(""))?.length === 4);
   await press("#ping"); await sleep(1000);
   s = await until(s => !s.configs.some(c => c.pinging), 30); await sleep(600); await shot("3-ping");
   check("a ping tells the config that is dead from those that work", s?.configs.length === 4 && s.configs.every(c => c.name === "try dead" ? c.ping === -1 : c.ping > 0), s?.configs.map(c => `${c.name} ${c.ping}`).join("; "));
@@ -177,9 +189,16 @@ try {
   check("the computer's own DNS can be chosen", /Saved/.test(await js("document.querySelector('#dnssaid').textContent")), await js("document.querySelector('#dnssaid').textContent"));
   s = await until(s => s.phase === "on", 60);
   check("connected again with it", !!s && curl("-o", "NUL", "-w", "%{http_code}", "https://www.wikipedia.org/") === "200");
+  s = await until(s => s.leak && s.leak.state !== "asking", 30); await sleep(600); await shot("5-dns-own");
+  check("and the window says that names go past the tunnel then", s?.leak?.state === "chosen", JSON.stringify(s?.leak));
   await js(`fetch("/api/do",{method:"POST",headers:{"X-Rah":"1","Content-Type":"application/json"},body:JSON.stringify({do:"dns",text:""})}).then(r=>r.json())`);
   await until(s => s.phase === "on", 60);
   await press("#back"); await press("#back"); await sleep(500);
+
+  const [spare] = (await state()).configs.filter(c => c.name === "try ws"), way = (await ask({ do: "tunnel", name: "Work", keys: [spare.key] }))?.text;
+  s = await until(s => s.phase === "on" && s.tunnels[0]?.there && s.tunnels[0].leak === "none", 60); await sleep(700); await shot("6-tunnel");
+  check("an extra tunnel comes up and says where it comes out and that no names leak", !!s && /No DNS leak/.test(await js("document.querySelector('#tiles').textContent")), JSON.stringify({ ...((await state()).tunnels[0] ?? {}), there: !!s?.tunnels[0]?.there }));
+  await ask({ do: "untunnel", key: way }); await until(s => s.phase === "on" && !s.tunnels.length, 60);
 
   await press("#main");
   s = await until(s => s.phase === "off", 30);
@@ -269,7 +288,7 @@ try {
   check("and the whole computer again once the helper is back", !!s, s ? "" : back);
   await press("#main"); await until(s => s.phase === "off", 30);
 
-  const newest = await js(`fetch("/api/do",{method:"POST",headers:{"X-Rah":"1","Content-Type":"application/json"},body:JSON.stringify({do:"look"})}).then(r=>r.json())`);
+  const newest = await ask({ do: "look" });
   check("GitHub says which version is the newest", newest && !newest.error, newest?.error ?? (await state())?.update?.version ?? "this one");
 
   await shot("6-end");
@@ -283,22 +302,33 @@ try {
   check("nor half of it", line && !told.includes(key), line);
   ps("Get-Process Rah | Where-Object SessionId -ne 0 | Stop-Process -Force"); await sleep(1500);
 
-  // An update, without a version that is out: this run's own installer lies where the download of one would. A file that is missing
-  // in the installed app shows that the installer ran.
-  const data = `${process.env.APPDATA}/Rah`, there = `${data}/update/99.0.0/Rah-Setup.exe`, sign = "C:/Program Files/Rah/wintun-license.txt", setup = readFileSync(`${dir}/Rah-Setup.exe`);
-  const kept = JSON.parse(readFileSync(`${data}/state.json`, "utf8")), mine = () => ps("(Get-Process Rah -ErrorAction SilentlyContinue | Where-Object SessionId -ne 0).Id");
-  mkdirSync(`${data}/update/99.0.0`, { recursive: true }); writeFileSync(there, setup); rmSync(sign);
-  writeFileSync(`${data}/state.json`, JSON.stringify({ ...kept, looked: new Date().toISOString(), release: { version: "99.0.0", notes: "- **New:** all of it.", size: setup.length, hash: createHash("sha256").update(setup).digest("hex") } }));
-  start(); await sleep(2000); await attach();
-  s = await until(s => s.update?.state === "ready", 20);
+  // An update to a version that is not out. The installed program makes way for a copy that asks this computer instead of GitHub, which the
+  // released one cannot be told to. What it is offered is this run's own installer: at the end the real program has to be back.
+  const exe = "C:/Program Files/Rah/Rah.exe", sum = () => { try { return createHash("sha256").update(readFileSync(exe)).digest("hex"); } catch { return ""; } };
+  const mine = () => ps("(Get-Process Rah -ErrorAction SilentlyContinue | Where-Object SessionId -ne 0).Id"), real = sum(), site = await github(`${dir}/Rah-Setup.exe`, "99.0.0", process.env.LAN, 9444);
+  ps("Stop-Service RahHelper"); await sleep(2000); copyFileSync(`${dir}/asks-here.exe`, exe); ps("Start-Service RahHelper"); await sleep(1500);
+  start(); await sleep(2000); await attach(); await until(s => s.network, 40);
+  if (!(await state()).want) await press("#main");
+  s = await until(s => s.phase === "on", 90);
+  check("a copy that asks elsewhere for updates is connected", !!s && sum() !== real);
+  await ask({ do: "look" }); s = await until(s => s.update?.size, 20);
   await press("#toupdate"); await sleep(500); await shot("7-update");
-  check("an update that is here is offered", !!s && await js("document.querySelector('#upgo').textContent") === "Install", s?.update?.version);
-  const old = mine();
-  await press("#upgo"); // from here on the window can be gone at any moment
-  for (let i = 0; i < 90 && !existsSync(sign); i++) await sleep(1000);
-  await sleep(6000); screen("7-installer");
-  check("the installer has ended the app and put a new one there", existsSync(sign) && old && mine() !== old, `app ${old}, now ${mine() || "none"}, ${ps("Get-Process Rah-Setup -ErrorAction SilentlyContinue | ForEach-Object { $_.ProcessName + ' ' + $_.MainWindowTitle }")}`);
+  got = [await js("document.querySelector('#upgo').textContent"), await js("document.querySelector('#upsaid').textContent"), await js("document.querySelector('#upnotes').textContent")];
+  check("a newer version is offered, with its size and what is new", got[0] === "Update" && /MB\. Then Rah closes/.test(got[1]) && got[2] === "New: all of it.", got.join(" | "));
+  const old = mine(); await press("#upgo"); await sleep(1100); await shot("7-loading"); // from here on nobody clicks, and the window can be gone at any moment
+  let down = 0, again = 0;
+  for (const t0 = Date.now(); Date.now() - t0 < 150000 && !again;) {
+    if (!down && !mine().split(/\s+/).includes(old)) { down = Date.now(); screen("7-installer"); }
+    if (down && sum() === real && card() === "Up") again = Date.now();
+  }
+  const parts = site.asked.filter(q => q.includes("/download/"));
+  check("the download goes on where it broke off", parts.length === 2 && / bytes=[1-9]/.test(parts[1]), parts.map(q => q.split(" ")[1]).join(", "));
+  check("the installer has put the real program there without a click", !!down && sum() === real, sum() === real ? "" : "another one is there");
+  check("which is open again, and connected as before", !!again, down && again ? `offline for about ${Math.round((again - down) / 1000)} s` : `app ${old}, now ${mine() || "none"}, card ${card()}`);
+  await sleep(4000); screen("7-again");
+  check("and nothing of the installer is left on the screen", ps("(Get-Process Rah-Setup -ErrorAction SilentlyContinue).Id") === "");
   check("and the helper is back", /Running/.test(ps("(Get-Service RahHelper).Status")));
+  writeFileSync(`${dir}/rah-update.log`, rahlog().split("\n").slice(-60).join("\n")); site.close();
   ps("Stop-Process -Name Rah-Setup -Force -ErrorAction SilentlyContinue; Get-Process Rah -ErrorAction SilentlyContinue | Where-Object SessionId -ne 0 | Stop-Process -Force");
 } catch (e) { check("the test itself ran to the end", false, e.stack); }
 

@@ -589,7 +589,8 @@ func (a *App) settle(c *conn, p Pick) {
 		if a.phase != On { // after a change of route what was known stays until there is an answer
 			a.there, a.leak = nil, nil
 		}
-		a.now, a.phase, a.note, a.port = &p, On, nil, c.spec.ownPort()
+		a.now, a.phase, a.note, a.port = &p, On, a.greeting(), c.spec.ownPort()
+		a.renewed = false
 		a.covers = c.spec.covers()
 		a.now = a.standing()
 		if a.config(p.Config) == nil { // removed while it came up

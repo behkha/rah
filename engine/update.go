@@ -21,21 +21,26 @@ import (
 	"time"
 )
 
-// New versions come from the project's page on GitHub and from nowhere else. The app fetches the file a person would fetch there
-// and hands it to the system, and the installer does the rest. Wails brings an updater along, but that one exchanges the program's
-// own file. On Windows it lies where only an administrator can write, and a service runs from it.
+// New versions come from the project's page on GitHub and from nowhere else. The app fetches the file a person would fetch there and puts
+// it in its own place: on a Mac by itself, on Windows through the installer, which Windows asks about. Wails brings an updater along, but
+// that one exchanges the program's own file. On Windows it lies where only an administrator can write, and a service runs from it.
 
 // Releases is the page the versions are on.
 const Releases = "https://github.com/behkha/rah/releases"
 
-const releaseFacts = "https://api.github.com/repos/behkha/rah/releases/tags/v"
+// Where the app asks for them. A program that runs cannot be told to ask elsewhere, by its files or its surroundings: only who builds it
+// can, which is how build/test tries an update to a version that is not out.
+var (
+	askedAt = Releases
+	factsAt = "https://api.github.com/repos/behkha/rah/releases/tags/v"
+)
 
 // Release is a version of the app that is newer than this one.
 type Release struct {
 	Version string `json:"version"`
 	Notes   string `json:"notes,omitempty"` // what is new in it, in Markdown
 	Size    int64  `json:"size,omitempty"`  // of the file for this system
-	Hash    string `json:"hash,omitempty"`  // its SHA-256 as GitHub gives it, empty as long as only the version is known
+	Hash    string `json:"hash,omitempty"`  // its SHA-256 as GitHub gives it, empty as long as only the version is known. Before a file is used GitHub is asked again
 }
 
 // update is how far this copy is with a newer version. Each version has one of its own: what still runs for an older one writes
@@ -45,8 +50,8 @@ type update struct {
 	end     context.CancelFunc // ends a download, nil when none is under way
 	over    chan struct{}      // closed when the last download has let go of the file
 	got     atomic.Int64       // bytes that are here
-	ready   bool               // all of it is here, and it is what GitHub says it is
-	trouble string             // why the last download ended
+	placing bool               // it is being put in this one's place
+	trouble string             // why the last try ended
 }
 
 var (
@@ -146,7 +151,7 @@ func (a *App) newest(ctx context.Context) (string, error) {
 		}
 		return onward(r, via) // the project has a new name or a new owner, and GitHub leads there
 	}
-	res, err := ask(ctx, c, Releases+"/latest", "")
+	res, err := ask(ctx, c, askedAt+"/latest", "")
 	if err != nil {
 		return "", errors.New("GitHub gives no answer")
 	}
@@ -168,7 +173,7 @@ func (a *App) describe(ctx context.Context, r *Release) error {
 	if err != nil {
 		return err
 	}
-	res, err := ask(ctx, c, releaseFacts+r.Version, "")
+	res, err := ask(ctx, c, factsAt+r.Version, "")
 	if err != nil {
 		return errors.New("GitHub gives no answer")
 	}
@@ -301,25 +306,34 @@ func (a *App) keepRelease(r *Release) {
 
 // findUpdate looks at the start what an earlier run has left of a newer version. By now this may be that version.
 func (a *App) findUpdate() {
+	tookPlace()
 	a.mu.Lock()
 	u := a.update
 	a.mu.Unlock()
 	r := a.release()
 	if r == nil || !newer(r.Version, Version) {
+		if r != nil && r.Version == Version {
+			note("update: this is %s now", Version)
+			a.set(func() { a.renewed = true; a.note = a.greeting() })
+		}
 		a.keepRelease(nil)
 		return
 	}
-	file := a.file(r)
-	ready := r.Hash != "" && check(file, r.Hash) == nil
-	if !ready {
-		os.Remove(file)
-	}
-	got := r.Size
-	if !ready {
-		got = sizeOf(file + ".part")
+	got := sizeOf(a.file(r))
+	if got == 0 {
+		got = sizeOf(a.file(r) + ".part")
 	}
 	u.got.Store(got)
-	a.set(func() { u.ready = ready })
+	a.set(func() {})
+}
+
+// greeting tells once that this is a new version. Connecting clears what the window said before, so it is said again after that. Call
+// with mu held.
+func (a *App) greeting() *Note {
+	if !a.renewed {
+		return nil
+	}
+	return &Note{Kind: "good", Text: "Rah is " + Version + " now."}
 }
 
 func sizeOf(file string) int64 {
@@ -350,16 +364,16 @@ func checkOpen(f io.Reader, hash string) error {
 	return nil
 }
 
-// ---- fetching it ----
+// ---- fetching it and putting it in this one's place ----
 
-// Fetch downloads the newer version. A part that is here already stays, so it goes on where it ended.
-func (a *App) Fetch() {
+// Update does all of it. A part that is here already stays, so a download goes on where it ended.
+func (a *App) Update() {
 	var r *Release
 	var u *update
 	var ctx context.Context
 	var last, over chan struct{}
 	a.set(func() {
-		if r = a.release(); r != nil && a.root != nil && a.update.end == nil && !a.update.ready {
+		if r = a.release(); r != nil && a.root != nil && a.update.end == nil && !a.update.placing {
 			u = a.update
 			ctx, u.end = context.WithCancel(a.root)
 			u.trouble = ""
@@ -376,6 +390,7 @@ func (a *App) Fetch() {
 			<-last // it was stopped a moment ago, and two must not write to one file
 		}
 		err := a.fetch(ctx, u, r)
+		here := false
 		a.set(func() {
 			if ctx.Err() != nil {
 				return // stopped, by the person or because of a newer one
@@ -385,12 +400,35 @@ func (a *App) Fetch() {
 				u.trouble = capital(err.Error()) + "."
 				note("update: the download ended: %v", why(err))
 			}
-			u.ready = err == nil
+			here = err == nil
+			u.placing = here
 		})
+		if here {
+			a.place(u, r)
+		}
 		if now := a.release(); now == nil || now.Version != r.Version { // on Windows a file that is open could not be thrown away
 			os.RemoveAll(filepath.Dir(a.file(r)))
 		}
 	}()
+}
+
+// place puts a version that is here in the place of this one. When that goes well this program ends soon after.
+func (a *App) place(u *update, r *Release) {
+	err := runInstaller(a.file(r), r.Hash)
+	note("update: %s put in the place of %s: %v", r.Version, Version, err)
+	if errors.Is(err, errChanged) || errors.Is(err, os.ErrNotExist) {
+		os.Remove(a.file(r))
+		u.got.Store(0)
+		err = errChanged
+	}
+	if err == nil {
+		if a.Replaced != nil {
+			a.Replaced()
+		}
+		pause(a.root, 2*time.Minute)
+		err = errors.New("the new version did not take over. Try again")
+	}
+	a.set(func() { u.placing, u.trouble = false, capital(err.Error())+"." })
 }
 
 // StopFetch ends the download.
@@ -411,13 +449,13 @@ func (a *App) fetch(ctx context.Context, u *update, r *Release) error {
 	if !online {
 		return errOffline
 	}
-	if r.Hash == "" {
-		if err := a.describe(ctx, r); err != nil {
-			return err
-		}
-		if !a.learn(r) {
-			return context.Canceled
-		}
+	// Asked each time and then kept in memory. What an earlier run wrote down lies where every program of the same person can write, and on
+	// Windows the file gets an administrator's rights.
+	if err := a.describe(ctx, r); err != nil {
+		return err
+	}
+	if !a.learn(r) {
+		return context.Canceled
 	}
 	file := a.file(r)
 	part := file + ".part"
@@ -482,7 +520,7 @@ func (a *App) piece(whole context.Context, u *update, r *Release, part string) e
 	if err != nil {
 		return err
 	}
-	res, err := ask(ctx, c, Releases+"/download/v"+r.Version+"/"+installer, fmt.Sprintf("bytes=%d-", at))
+	res, err := ask(ctx, c, askedAt+"/download/v"+r.Version+"/"+installer, fmt.Sprintf("bytes=%d-", at))
 	if err != nil {
 		return err
 	}
@@ -515,27 +553,4 @@ func (a *App) piece(whole context.Context, u *update, r *Release, part string) e
 		}
 	}
 	return nil
-}
-
-// Install hands the new version to the system. The file is checked once more: it has been on the disk for a while.
-func (a *App) Install() error {
-	r := a.release()
-	a.mu.Lock()
-	ready := a.update.ready
-	a.mu.Unlock()
-	if r == nil || !ready {
-		return errors.New("the new version is not here yet")
-	}
-	file := a.file(r)
-	err := runInstaller(file, r.Hash)
-	note("update: %s handed to the system: %v", r.Version, err)
-	if errors.Is(err, errChanged) || errors.Is(err, os.ErrNotExist) {
-		os.Remove(file)
-		a.set(func() {
-			a.update.got.Store(0)
-			a.update.ready = false
-		})
-		err = errChanged
-	}
-	return err
 }

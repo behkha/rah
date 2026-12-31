@@ -103,7 +103,7 @@ function home() {
   $("fewer").hidden = !long; $("checked").hidden = long;
   const share = part < S.configs.length ? `${part} of ${S.configs.length}` : "";
   text("checked", S.checked ? `Checked ${when(S.checked)}${share && `, ${share}`}` : share && `${share} configs chosen`);
-  $("toupdate").hidden = !S.update; text("toupdate", S.update?.state === "loading" ? `${part100(S.update)}%` : "Update");
+  $("toupdate").hidden = !S.update; text("toupdate", { loading: `${part100(S.update ?? {})}%`, installing: "Installing…" }[S.update?.state] ?? "Update");
   text("find", S.find ? "Stop looking" : S.checked ? "Find again" : "Find the best");
   $("find").hidden = S.phase !== "on" && S.phase !== "off";
   fit();
@@ -411,26 +411,20 @@ $("copylink").onclick = async () => { await call("/api/copy", { text: phoneLink 
 
 // ---- a newer version of the app ----
 const part100 = u => u.size ? Math.floor(u.got / u.size * 100) : 0, mb = n => (n / 1e6).toFixed(n < 9.95e6 ? 1 : 0);
-let handing = ""; // what became of the last try to install it
 function update() {
   const u = S.update, went = u?.got > 0 && u.state === "out"; // a part is here
   text("uphead", u ? `Rah ${u.version}` : `Rah ${S.version}`); text("upfrom", u ? `You have ${S.version}. Your configs and settings stay.` : "This is the newest version.");
   if ($("upnotes").dataset.of !== (u?.notes ?? "")) { $("upnotes").dataset.of = u?.notes ?? ""; $("upnotes").replaceChildren(...markdown(u?.notes ?? "")); }
-  $("upbar").hidden = !u || u.state !== "loading" && !went; $("upbar").firstChild.style.setProperty("--w", `${u ? part100(u) : 0}%`);
-  const last = S.windows ? "Rah closes, and its installer opens it again." : "Rah closes, and a window opens. Drag Rah to Applications in it, as the first time, and open it again.";
-  const words = !u ? "" : handing || u.trouble || (u.state === "ready" ? last : u.size ? (u.got ? `${mb(u.got)} of ${mb(u.size)} MB` : `${mb(u.size)} MB`) : "");
-  text("upsaid", words); $("upsaid").classList.toggle("er", !!u && !!(handing || u.trouble));
-  $("upgo").hidden = !u; text("upgo", !u ? "" : { loading: "Stop", ready: "Install" }[u.state] ?? (u.trouble ? "Try again" : went ? "Go on" : "Download"));
+  $("upbar").hidden = !u || u.state === "out" && !went; $("upbar").firstChild.style.setProperty("--w", `${u ? u.state === "installing" ? 100 : part100(u) : 0}%`);
+  const all = u?.size ? `${mb(u.size)} MB` : "", got = all && u.got ? `${mb(u.got)} of ${all}` : all;
+  const words = !u ? "" : u.trouble || { loading: got, installing: "Rah closes and opens again." }[u.state] || `${got && `${got}. Then `}Rah closes and opens again. You are offline for about 10 seconds.`;
+  text("upsaid", words); $("upsaid").classList.toggle("er", !!u?.trouble);
+  $("upgo").hidden = !u; $("upgo").disabled = u?.state === "installing";
+  text("upgo", !u ? "" : { loading: "Stop", installing: "Installing…" }[u.state] ?? (u.trouble ? "Try again" : went ? "Go on" : "Update"));
 }
 $("toupdate").onclick = () => go("update");
 $("upweb").onclick = () => call("/api/releases", {});
-$("upgo").onclick = async () => {
-  handing = "";
-  if (S.update.state !== "ready") return act(S.update.state === "loading" ? "stopfetch" : "fetch");
-  $("upgo").disabled = true;
-  try { const r = await call("/api/install", {}); handing = r.error ? `${r.error[0].toUpperCase()}${r.error.slice(1)}.` : ""; } catch { } // it may be closed before it can answer
-  $("upgo").disabled = false; await refresh(); draw();
-};
+$("upgo").onclick = () => act(S.update.state === "loading" ? "stopfetch" : "update");
 // What the notes of a version are written with: points, bold words, code and links, of which only the words stay.
 function markdown(t) {
   const words = s => s.split(/(\*\*.+?\*\*|`[^`]+`|\[[^\]]+\]\([^)]+\))/).map(x => x.startsWith("**") && x.length > 4 ? el("strong", "", ...words(x.slice(2, -2))) : x.startsWith("`") && x.length > 2 ? el("code", "", x.slice(1, -1)) : x.replace(/^\[([^\]]+)\]\([^)]+\)$/, "$1"));
@@ -512,7 +506,7 @@ function settings() {
     const r = await act("look"); looked = r.error ?? "Up to date"; await refresh(); draw();
   });
   check.disabled = looked === "Asking…"; now.append(el("span", "v", looked, check));
-  out.push(block("Updates", toggle("Look for new versions", S.look, on => act("updates", { on })), S.update ? link(`Rah ${S.update.version}`, { out: "Get it", loading: `${part100(S.update)}%`, ready: "Ready" }[S.update.state], () => go("update")) : now));
+  out.push(block("Updates", toggle("Look for new versions", S.look, on => act("updates", { on })), S.update ? link(`Rah ${S.update.version}`, { out: "Get it", loading: `${part100(S.update)}%`, installing: "Installing…" }[S.update.state], () => go("update")) : now));
   keep($("sets"), () => $("sets").replaceChildren(...out));
 }
 // ---- apps, sites and addresses with a way of their own, in groups by that way ----
@@ -539,7 +533,7 @@ function rules() {
     const open = isOpen(key, t ? !list.length || S.rules.length <= few : list.length > 0 && S.rules.length <= few), h = button("grp", "", () => fold(box, key, open));
     if (t) { const d = el("span", "dot"); d.style.setProperty("--c", colours[t.way]); h.append(d); }
     const rest = g.way === (S.rest ? "direct" : "tunnel"), name = t && S.configs.find(c => c.key === t.configs[0])?.name;
-    h.append(el("span", "n", g.name), el("span", "v", t ? (t.configs.length > 1 ? `Best of ${t.configs.length}` : name ?? "No configs left") : rest ? "Everything else" : list.length || ""), icon("chev"));
+    h.append(el("span", "n", g.name), el("span", "v", t ? t.config ?? (t.configs.length > 1 ? `Best of ${t.configs.length}` : name ?? "No configs left") : rest ? "Everything else" : list.length || ""), icon("chev"));
     h.setAttribute("aria-expanded", open);
     if (!open) return section(key, h);
     return section(key, h, ...(t ? [el("div", "acts", button("sbtn", "Change configs", () => toTunnel(t)))] : []), ...list.flatMap(line),
@@ -620,10 +614,15 @@ function tiles() {
   if (box.children.length !== n) box.replaceChildren(...list.map(() => { const b = el("button"); b.append(el("span", "t"), el("span", "u")); return b; }));
   list.forEach((t, i) => {
     const b = box.children[i], [cls, ic, words] = { on: ["on", "ok", t.config ?? "Connected"], trying: ["try", "dots", "Connecting"], waiting: ["down", "warn", "No way through"], main: ["try", "ok", "Uses the main tunnel"], off: ["", "off", "Not connected"] }[t.state];
+    const from = t.state === "on" && t.there ? land(t.there.country) : "", dns = t.state === "on" && leaks[t.leak], bad = t.leak === "leak"; // its country takes the place of the config's name once it is known
     b.className = `field ${cls}`; b.style.setProperty("--c", colours[t.way]); b.style.setProperty("--o", "#fff");
     b.onclick = () => { folds.set(`goes ${t.way}`, true); go("rules"); };
-    if (b.dataset.v === ic + t.name + words) return;
-    b.dataset.v = ic + t.name + words; b.firstChild.textContent = t.name; b.lastChild.replaceChildren(icon(ic), el("span", "", words));
+    const looks = JSON.stringify([ic, t.name, words, from, t.there?.ip, t.leak, n]); if (b.dataset.v === looks) return;
+    b.dataset.v = looks; b.firstChild.textContent = t.name; b.title = t.config ?? "";
+    const sign = icon(ic); let first = [sign, el("span", "", words)];
+    if (from) { const f = el("span", "flag"); f.style.backgroundImage = `url(flags/${t.there.country.toLowerCase()}.svg)`; first = [f, ...(bad && n > 1 ? [] : [el("span", "", from)]), ...(n === 1 ? [el("span", "ip", t.there.ip)] : [])]; }
+    if (dns) { const m = el("span", `dns${bad ? " bad" : ""}`); m.append(icon(dns[0]), el("span", "", n === 1 || bad ? dns[1] : "DNS")); m.title = dns[1]; first.push(m); }
+    b.lastChild.replaceChildren(...first);
   });
 }
 
@@ -678,7 +677,7 @@ function go(to, clean) {
   page = to;
   for (const m of document.querySelectorAll("main")) m.hidden = m.id !== to;
   $("back").hidden = to === "home"; $("gear").hidden = to !== "home"; if (to !== "home") $("toupdate").hidden = true;
-  if (to === "settings") looked = ""; if (to === "update") handing = "";
+  if (to === "settings") looked = "";
   document.body.classList.toggle("sub-open", to !== "home");
   if (to === "add") { check(); $("links").focus(); }
   if (to === "dns") lookAtNames();

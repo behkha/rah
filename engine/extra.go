@@ -104,8 +104,15 @@ type side struct {
 	next    time.Time // no earlier than this another try
 }
 
-// sideShown is what the window learns about one.
-type sideShown struct{ state, config string }
+// sideShown is what the window learns about one. route stands for the way it takes, empty while it has none of its own.
+type sideShown struct{ state, config, route string }
+
+// sideEnd is where a route of an extra tunnel comes out.
+type sideEnd struct {
+	route string
+	at    *Place // nil until there is an answer
+	old   bool   // to be asked for again
+}
 
 // States of an extra tunnel, as the window shows them.
 const (
@@ -118,7 +125,7 @@ const (
 func (x *side) shown() sideShown {
 	switch {
 	case x.pick != nil:
-		return sideShown{SideOn, x.pick.Config}
+		return sideShown{SideOn, x.pick.Config, fmt.Sprint(x.exit.Own, x.pick.Config, x.pick.Addr, x.pick.Setup)}
 	case x.lent:
 		return sideShown{state: SideMain}
 	case x.fails > 0:
@@ -348,7 +355,7 @@ func better(now Pick, picks []Pick, keys []string) *Pick {
 	return best
 }
 
-// showSides tells the window how the extra tunnels do.
+// showSides tells the window how the extra tunnels do, and has each new route asked where it comes out.
 func (a *App) showSides(c *conn) {
 	next := map[string]sideShown{}
 	for way, x := range c.sides {
@@ -356,10 +363,52 @@ func (a *App) showSides(c *conn) {
 	}
 	a.mu.Lock()
 	same := maps.Equal(next, a.sides)
+	for way, s := range next {
+		if e := a.ends[way]; s.route != "" && (e.route != s.route || e.old) {
+			if e.route != s.route {
+				e.at = nil
+			}
+			a.ends[way] = sideEnd{route: s.route, at: e.at}
+			go a.askEnd(way, s.route, c.sides[way].exit.Own)
+		}
+	}
 	a.mu.Unlock()
 	if !same {
 		a.set(func() { a.sides = next })
 	}
+}
+
+func (a *App) askEnd(way, route string, port int) {
+	for range 3 {
+		p := comesOut(a.root, portDial(port))
+		a.mu.Lock()
+		mine := a.ends[way].route == route
+		a.mu.Unlock()
+		if !mine || a.root.Err() != nil {
+			return
+		}
+		if p != nil {
+			a.set(func() {
+				if a.ends[way].route == route {
+					a.ends[way] = sideEnd{route: route, at: p}
+				}
+			})
+			return
+		}
+		pause(a.root, 5*time.Second)
+	}
+}
+
+// sideLeak says who hears the names of what goes through an extra tunnel. Its sites are asked for inside it, whatever server the person
+// has chosen for the rest. An app's names are looked up by the system, as everybody's are.
+func sideLeak(all *Leak, rules []Rule, way string) string {
+	switch {
+	case all == nil:
+		return ""
+	case all.State == LeakChosen && !slices.ContainsFunc(rules, func(r Rule) bool { return r.Way == way && r.Kind == RuleApp }):
+		return LeakNone
+	}
+	return all.State
 }
 
 // ---- wishes ----

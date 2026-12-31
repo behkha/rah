@@ -124,7 +124,7 @@ func pages(a *engine.App, extra func(cmd string, on bool, text string) error, lo
 			ToUpdate bool `json:"toUpdate"`
 		}{a.State(), runtime.GOOS == "windows", login(), toUpdate()})
 	})
-	for _, name := range []string{"window", "copy", "login", "install", "releases"} {
+	for _, name := range []string{"window", "copy", "login", "releases"} {
 		m.HandleFunc("POST /api/"+name, func(w http.ResponseWriter, r *http.Request) {
 			var q struct {
 				Text string `json:"text"`
@@ -186,13 +186,6 @@ func window(hidden bool) error {
 					return err
 				}
 				atLogin.Store(on)
-			case "install":
-				if err := a.Install(); err != nil {
-					return err
-				}
-				if runtime.GOOS == "darwin" { // a running app cannot be replaced; on Windows the installer ends it
-					time.AfterFunc(time.Second, app.Quit)
-				}
 			case "releases":
 				return app.Browser.OpenURL(engine.Releases)
 			}
@@ -273,6 +266,11 @@ func window(hidden bool) error {
 		menu.Update()
 		tray.SetTooltip("Rah: " + strings.ToLower(text[:1]) + text[1:])
 	}
+	a.Replaced = func() {
+		if runtime.GOOS == "darwin" { // on Windows the installer ends it
+			app.Quit()
+		}
+	}
 	changed := make(chan struct{}, 1)
 	a.Changed = func() {
 		select {
@@ -327,6 +325,7 @@ func serve() error {
 	if err != nil {
 		return err
 	}
+	a.Replaced = func() { os.Exit(0) }
 	go func() {
 		importFile(context.Background(), a)
 		a.Run(context.Background(), false)
@@ -338,12 +337,7 @@ func serve() error {
 	addr := "127.0.0.1:" + port
 	fmt.Println("http://" + addr)
 	no := func() bool { return false }
-	h := pages(a, func(cmd string, _ bool, _ string) error {
-		if cmd == "install" {
-			return a.Install()
-		}
-		return nil
-	}, no, no)
+	h := pages(a, func(string, bool, string) error { return nil }, no, no)
 	return http.ListenAndServe(addr, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Host != addr && r.Host != "localhost:"+port { // a web page elsewhere that points its own name here
 			http.Error(w, "no", http.StatusForbidden)

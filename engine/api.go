@@ -69,6 +69,8 @@ type TunView struct {
 	Configs []string `json:"configs"`
 	State   string   `json:"state"`            // on, trying, waiting, main; off while there is no connection
 	Config  string   `json:"config,omitempty"` // the name of the one in use
+	There   *Place   `json:"there,omitempty"`  // where it comes out
+	Leak    string   `json:"leak,omitempty"`   // who hears the names of what goes through it, a state of Leak
 }
 
 type SubView struct {
@@ -80,7 +82,7 @@ type SubView struct {
 type UpdView struct {
 	Version string `json:"version"`
 	Notes   string `json:"notes"`
-	State   string `json:"state"` // out, loading, ready
+	State   string `json:"state"` // out, loading, installing
 	Size    int64  `json:"size"`
 	Got     int64  `json:"got"`
 	Trouble string `json:"trouble,omitempty"`
@@ -160,13 +162,17 @@ func (a *App) State() View {
 				if x.State = first(s.state, SideTrying); a.config(s.config) != nil {
 					x.Config = a.config(s.config).Name
 				}
+				if e := a.ends[t.Way]; s.state == SideOn && e.route == s.route {
+					x.There = e.at
+				}
+				x.Leak = sideLeak(a.leak, d.Rules, t.Way)
 			}
 			v.Tunnels = append(v.Tunnels, x)
 		}
 		if r := d.Release; r != nil && newer(r.Version, Version) {
 			state := "out"
-			if a.update.ready {
-				state = "ready"
+			if a.update.placing {
+				state = "installing"
 			} else if a.update.end != nil {
 				state = "loading"
 			}
@@ -310,7 +316,7 @@ func (a *App) Do(ctx context.Context, q Ask) (r Answer) {
 		about = fmt.Sprintf(" with %d configs", len(q.Keys))
 	}
 	switch q.Do {
-	case "mode", "setdoor", "iran", "rest", "lend", "borrow", "move", "find", "stopfind", "all", "ping", "endping", "add", "remove", "removesub", "use", "best", "dns", "forget", "updates", "look", "fetch", "stopfetch":
+	case "mode", "setdoor", "iran", "rest", "lend", "borrow", "move", "find", "stopfind", "all", "ping", "endping", "add", "remove", "removesub", "use", "best", "dns", "forget", "updates", "look", "update", "stopfetch":
 		note("asked for %s%s", q.Do, about)
 	}
 	switch q.Do {
@@ -460,8 +466,8 @@ func (a *App) Do(ctx context.Context, q Ask) (r Answer) {
 		if err := a.Look(ctx); err != nil {
 			return fail(err)
 		}
-	case "fetch":
-		a.Fetch()
+	case "update":
+		a.Update()
 	case "stopfetch":
 		a.StopFetch()
 	default:

@@ -97,6 +97,12 @@ func (a *App) LookOutside(now bool) {
 		a.looked = time.Now()
 	}
 	s, root := a.runs, a.root
+	if due { // keep asks the extra tunnels again when it looks after them the next time
+		for way, e := range a.ends {
+			e.old = true
+			a.ends[way] = e
+		}
+	}
 	a.mu.Unlock()
 	if due {
 		if now {
@@ -153,8 +159,11 @@ func (s Spec) leak(ctx context.Context, line Identity, out *Place, system nameAs
 	if s.Whole {
 		for _, d := range s.DNS {
 			if d.Direct {
-				return Leak{State: LeakChosen, By: []string{d.Addr}, At: l.At}
+				l.State, l.By = LeakChosen, append(l.By, d.Addr)
 			}
+		}
+		if l.State == LeakChosen {
+			return l
 		}
 	}
 	dial := portDial(s.ownPort())
@@ -181,7 +190,10 @@ func (s Spec) leak(ctx context.Context, line Identity, out *Place, system nameAs
 		if errors.Is(err, errFiltered) {
 			return Leak{State: LeakThere, By: []string{line.Name}, At: l.At}
 		}
-		if err != nil || len(seen) == 0 {
+		if err == nil && len(seen) == 0 {
+			err = errors.New("nobody was seen")
+		}
+		if err != nil {
 			note("names: no telling who was asked: %v", why(err))
 			continue
 		}
@@ -267,6 +279,8 @@ func bashWS(ctx context.Context, ask nameAsker, dial dialFunc) (seen []server, e
 	if answered == 0 {
 		return nil, err
 	}
+	// A system that asks on two ways at once, as Windows can, goes on with the first answer. The other question may still be on its way.
+	pause(ctx, time.Second)
 	var rows []struct{ IP, Country, ASN, Type string }
 	if err := getJSON(ctx, dial, "https://bash.ws/dnsleak/test/"+id+"?json", "", &rows); err != nil {
 		return nil, err
@@ -290,9 +304,9 @@ func ipAPI(ctx context.Context, ask nameAsker, dial dialFunc) (seen []server, er
 		if err != nil {
 			return nil, err
 		}
-		at := ""
-		if len(addrs) > 0 { // fetched from there, or the far end would look the name up as well and be the one who came with the question
-			at = addrs[0]
+		at := "" // fetched from there, or the far end would look the name up as well and be the one who came with the question
+		if i := slices.IndexFunc(addrs, func(a string) bool { return !strings.Contains(a, ":") }); i >= 0 {
+			at = addrs[i]
 		}
 		var r struct{ DNS struct{ IP, Geo string } }
 		if err := getJSON(ctx, dial, "https://"+host+"/json", at, &r); err != nil {

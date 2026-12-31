@@ -13,8 +13,10 @@ Pick the checks the change can break, cheapest first. A pass holds only for the 
 |---|---|
 | anything | 1 |
 | `measure.go`, `search.go`, `setup.go`, `outbound.go`, `header.go`, `link.go`, `scan.go` | 2 |
-| `app.go`, `keep.go`, `door*.go`, `find.go`, `ping.go`, `update.go`, `config.go`, `api.go`, `store.go`, `log.go`, `rules.go`, `extra.go` | 3 |
+| `app.go`, `keep.go`, `door*.go`, `find.go`, `ping.go`, `config.go`, `api.go`, `store.go`, `log.go`, `rules.go`, `extra.go` | 3 |
+| `outside.go`, `operator.go` | "Who hears the names" in 2, then 3 |
 | `ui/` | 4 |
+| `update*.go`, `build/rah.nsi` | "An update" in 4, then 6 |
 | `live.go`, `door*.go`, `udp.go`, `names*`, `helper*`, `sysproxy*`, `line*`, `update_*`, `rules.go`, `extra.go`, `owner*`, `main.go`, `build/` | 5 on the Mac, 6 on Windows |
 
 Before you start
@@ -38,6 +40,13 @@ LAB=pass /tmp/rah-lab configs.txt     # which configs get through, three times: 
 GODEBUG=x509usefallbackroots=1 LAB=worlds TIMES=3 /tmp/rah-lab    # searches on twelve made-up lines, a minute and a half, no line needed
 LABDNS=google LAB=names /tmp/rah-lab configs.txt    # names as programs get them: no 10.10.34.x for YouTube
 ```
+Who hears the names, and where the first config that works comes out:
+```bash
+LABDNS=217.218.155.155 LAB=leak /tmp/rah-lab configs.txt
+```
+"past the tunnel" has to be `leak` on a line in Iran: there it asks the Iranian server in LABDNS as a program would whose names leak. "as
+browsers do" has to be `none`, "nobody answers" `unknown`, "own server" `chosen`. "as programs do now" is what this computer really does.
+
 A change to `search.go` or `measure.go` always needs the made-up lines: throttled addresses, choked uploads, a poor line or a list of
 120 servers are never all there on the real one. For each it says how much worse the pick is than the best there is. Up to 15 % is
 right, 25 % on "list", 30 % on "poor". Luck decides one search in four on "fading" and one in thirty on "address". So one bad search
@@ -76,15 +85,20 @@ go build -o /tmp/rah-dev . && mkdir -p /tmp/rah-data && RAH_DATA=/tmp/rah-data /
 - Then `build/test/pages.swift` (how: at its top). It measures every page in the Mac's own web engine, which lays some
   things out differently: 26 px of a page were once off the window there and nowhere else.
 - For full pages copy the owner's `state.json` into that folder and delete it afterwards: it holds the links.
+- The two ends on the first page take the room that is left, see `fit` in `app.js`. After a change there look at a long operator's name, with
+  none to four extra tunnels, a search under way and a note, in both looks: nothing may stick out at the bottom or be cut.
 - Look at the list and at "Find the best" with one source of configs and with several, with a dozen and with more than fifty:
   which tabs and groups there are, and which of them are open, depends on it. With ten subscriptions, too, one of them with a
   long name and one that has not loaded: the open tab is always in view, and the arrow shows all.
 
 ### An update
-Without a version that is out: stop the app under test, put a `Rah.dmg` into `update/99.0.0/` of its data folder and into its
-`state.json` `"looked": "<now, like 2026-12-27T12:00:00Z>"` and `"release": {"version": "99.0.0", "notes": "- **New:** …", "size": …,
-"hash": "<its SHA-256>"}`. It is offered at the next start. Without `looked` the app asks GitHub after some 15 seconds, hears of no
-such version and throws both away. Without the file there is something to download, which fails for the same reason.
+```bash
+node build/test/update.mjs
+```
+A minute, beside the installed app and in a folder of its own: a copy of Rah asks a pretend GitHub (`build/test/github.mjs`), loads what it
+offers over a line that breaks off, and gives its place to a good version, to none that does not run here, and to one that crashes, which has
+to give it back. GitHub's Mac runs it with the real disk image in /Applications (`real`), its Windows the installer (6). Which GitHub a copy
+asks is decided when it is built (`-X`, `flags` in `github.mjs`); the released one cannot be told to ask elsewhere.
 
 ### The logo
 `go run ./cmd/icons` writes every icon file, on any system. Then `go run github.com/tc-hib/go-winres@latest make --arch amd64`,
@@ -107,8 +121,8 @@ The owner's internet drops for a few seconds, so say so first.
 /Applications/Rah.app/Contents/MacOS/Rah --quit; sleep 3; ditto dist/Rah.app /Applications/Rah.app && open /Applications/Rah.app
 ```
 A raised `helperVersion` makes the app ask for the Mac's password once: the owner types it.
-- The `mac` job of the workflow installs the helper from a copy marked as downloaded and has the app open an update that is
-  here. It does not connect.
+- The `mac` job of the workflow installs the helper from a copy marked as downloaded and has the app update itself. It does not connect.
+- On: the window shows both ends with their flags, and the mark between them agrees with "as programs do now" of `LAB=leak`.
 - On: `python3 build/test/ports.py`. From a port that another program just used a lookup must get its answer, and other UDP
   must go the way it goes from a fresh one.
 - On: a page opens in Chrome or the browser pane. curl is no proof: some lines let its greeting through and drop Chrome's.
@@ -134,8 +148,9 @@ A raised `helperVersion` makes the app ask for the Mac's password once: the owne
 
 ## 6. Windows
 Push. `.github/workflows/windows.yml` builds the installer on a real Windows machine, installs it, and
-`build/test/drive.mjs` works its window: helper, connect, names, UDP, a second person signed in, search, what is blocked, ping, a
-search over some configs, DNS, crash, resume, many subscriptions, browsers only, another program in the helper's place, an update, uninstall.
+`build/test/drive.mjs` works its window: operators by address, helper, connect, both ends and the leak check, names, UDP, a second person signed in, search, what is blocked, ping,
+finding a config, a search over some configs, DNS, an extra tunnel, crash, resume, many subscriptions, browsers only, another program in the
+helper's place, an update from the click to the connection after it, uninstall.
 ```bash
 gh run watch -R behkha/rah --exit-status $(gh run list -R behkha/rah -L1 --json databaseId -q '.[0].databaseId')
 gh run download -R behkha/rah -n report -D /tmp/rah-report
@@ -143,7 +158,7 @@ gh run download -R behkha/rah -n report -D /tmp/rah-report
 Read `report.txt` and look at two or three of the pictures. The same run leaves the installer as `Rah-Windows`.
 
 ## 7. Release
-1. New version number in `engine/helper.go` (`Version`), `build/rah.nsi` and `winres/winres.json`; the last one needs
+1. New pictures if the window has changed: `node docs/pictures.mjs`. New version number in `engine/helper.go` (`Version`), `build/rah.nsi` and `winres/winres.json`; the last one needs
    `go run github.com/tc-hib/go-winres@latest make --arch amd64`. Commit, push, wait for the run to pass, both jobs.
 2. Build the Mac image from that same commit: `git status --short` is empty, then `GOMAXPROCS=6 ./build/mac.sh release`.
 3. Take the installer of that run and publish exactly these two files. `dist/Rah for Windows/` holds private links.
@@ -153,8 +168,8 @@ gh release create vX.Y.Z -R behkha/rah --target $(git rev-parse HEAD) dist/Rah.d
 ```
 4. Download both from the links in the README, without signing in, and compare their checksums.
 5. The app finds the release by itself: the tag must be `vX.Y.Z`, the release the latest one and no pre-release, and the two files
-   must have exactly these names. It shows the text of the release up to the paragraph that begins with "Install". Open an older
-   copy, Settings, Check now, and take the update the way everybody does.
+   must have exactly these names, because older copies ask for them. It shows the text of the release up to the paragraph that begins with
+   "Install". Open an older copy, Settings, Check now, and take the update the way everybody does.
 
 Not covered anywhere: a real change of operator, sleep and wake, IPv6-only networks, Windows 11 itself (the test machine is
 Windows Server). Say "not verified" for those unless the owner tried them.
