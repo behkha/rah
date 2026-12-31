@@ -25,6 +25,9 @@ type View struct {
 	Want     bool       `json:"want"`   // it is meant to be on, and gets there by itself
 	Covers   string     `json:"covers"` // what the running connection covers: whole, browsers
 	Line     string     `json:"line"`   // the kind of line it has: wifi, cable, mobile, or none
+	Here     *Place     `json:"here"`   // the address of the line
+	There    *Place     `json:"there"`  // the one the running connection comes from
+	Leak     *Leak      `json:"leak"`   // who hears the names meanwhile
 	Network  *NetView   `json:"network"`
 	Now      *NowView   `json:"now"`
 	Find     *Progress  `json:"find"`
@@ -129,6 +132,12 @@ func (a *App) State() View {
 	v := View{N: a.version, Version: Version, Phase: a.phase, Want: a.want, Covers: a.covers, Find: a.progress, Note: a.note, Configs: []ConfView{}, Networks: []NetView{}, Subs: []SubView{}, Rules: []Rule{}, Tunnels: []TunView{}, Other: a.other, OwnDNS: a.ownDNS, Takes: searchTakes}
 	if a.haveLine {
 		v.Line = a.line.Kind
+	}
+	if a.online() && a.id.IP != "" {
+		v.Here = &Place{a.id.IP, a.id.Country}
+	}
+	if a.phase == On {
+		v.There, v.Leak = a.there, a.leak
 	}
 	n, known := a.store.network(a.id.Key)
 	if a.id.Key != "" {
@@ -372,6 +381,8 @@ func (a *App) Do(ctx context.Context, q Ask) (r Answer) {
 		}
 	case "ownnames":
 		a.lookAtNames()
+	case "outside": // the window is looked at, or the person asks to check again
+		a.LookOutside(q.On)
 	case "iran":
 		a.store.change(func(d *data) { d.IranDirect = q.On })
 		a.remake(func() {})

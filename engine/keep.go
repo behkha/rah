@@ -581,9 +581,13 @@ func (a *App) settle(c *conn, p Pick) {
 		c.watch.end()
 	}
 	c.watch = &watch{good: time.Now()}
+	on := false
 	a.set(func() {
-		if !a.want {
+		if on = a.want; !on {
 			return // turned off in the last moment; the next step takes it down
+		}
+		if a.phase != On { // after a change of route what was known stays until there is an answer
+			a.there, a.leak = nil, nil
 		}
 		a.now, a.phase, a.note, a.port = &p, On, nil, c.spec.ownPort()
 		a.covers = c.spec.covers()
@@ -593,6 +597,9 @@ func (a *App) settle(c *conn, p Pick) {
 			ring(a.wake)
 		}
 	})
+	if on {
+		a.lookOutside(c.spec)
+	}
 }
 
 // Rehearsal, set by the development server, connects without changing anything on the computer: only the local port works.
@@ -758,8 +765,13 @@ func (c *conn) page(ctx context.Context, limit time.Duration) (time.Duration, er
 }
 
 func throughPort(port int, limit time.Duration) *http.Client {
+	return browser(portDial(port), true, limit)
+}
+
+// portDial connects through a local port of the running connection. The far end looks the name up.
+func portDial(port int) dialFunc {
 	d, _ := proxy.SOCKS5("tcp", net.JoinHostPort("127.0.0.1", strconv.Itoa(port)), &proxy.Auth{User: "rah", Password: ownKey}, nil)
-	return browser(d.(proxy.ContextDialer).DialContext, true, limit)
+	return d.(proxy.ContextDialer).DialContext
 }
 
 // freePort keeps the port used last when it is free: programs set up by hand then stay right. The first time that is 21080. Where

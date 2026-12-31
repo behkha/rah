@@ -66,7 +66,7 @@ function home() {
     again: ["warn", "Not connected yet", "Stop trying", "off", "disconnect"],
     off: ["off", "Not connected", "Connect", "pow", "connect"],
   }[state];
-  tiles();
+  tiles(); route(S.phase === "on");
   use("sticon", ic); text("status", words); text("mainlabel", label); use("mainicon", mic); $("main").dataset.do = cmd;
 
   const look = S.find && S.phase !== "connecting";
@@ -86,6 +86,7 @@ function home() {
   const note = S.note
     ?? (stuck ? { kind: "warn", text: `${stuck.name} ${stuck.configs.length ? "finds no way through here." : "has no configs left."}`, ...(stuck.configs.length ? { label: "Use the main tunnel", do: "borrow" } : { label: "Choose configs", do: "tunnel" }), key: stuck.way, fixed: true } : null)
     ?? (S.phase === "on" && S.mode === "vpn" && S.covers === "browsers" ? { kind: "warn", text: "Only browsers and similar apps are covered.", label: "Cover everything", do: "vpn", fixed: true } : null)
+    ?? (S.phase === "on" && S.leak?.state === "leak" && !S.other ? { kind: "warn", text: `${S.network?.name ?? "Your operator"} sees which sites you open.`, label: "Connect again", do: "retry", fixed: true } : null)
     ?? (S.phase === "on" && S.covers === "whole" && S.other ? { kind: "warn", text: `${S.other} is on as well. Turn it off, or the two get in each other’s way.`, fixed: true } : null)
     ?? (waits ? { kind: "", text: "Connects by itself when the line is back.", label: "Don’t", do: "disconnect", fixed: true } : null);
   $("note").hidden = !note; $("foot").hidden = !!note || none;
@@ -105,6 +106,34 @@ function home() {
   $("toupdate").hidden = !S.update; text("toupdate", S.update?.state === "loading" ? `${part100(S.update)}%` : "Update");
   text("find", S.find ? "Stop looking" : S.checked ? "Find again" : "Find the best");
   $("find").hidden = S.phase !== "on" && S.phase !== "off";
+  fit();
+}
+// Where the line is, and where the connection comes out. Between them stands who hears the names it asks for.
+const lands = new Intl.DisplayNames(["en"], { type: "region" });
+const land = code => { try { const n = lands.of(code); return n === code ? "" : n; } catch { return ""; } }; // Cloudflare has codes of its own for those it cannot place
+const leaks = { asking: ["dots", "Checking DNS"], none: ["ok", "No DNS leak"], leak: ["warn", "DNS leak"], chosen: ["eye", "DNS skips the tunnel"], unknown: ["dots", "DNS not checked"] };
+const leakSaid = () => { const [ic, words] = leaks[S.leak.state]; return [ic, S.leak.state === "none" && S.covers === "browsers" ? `${words} in browsers` : words]; };
+function route(on) {
+  const l = on ? S.leak : null;
+  const end = (id, p) => {
+    const name = land(p?.country), f = $(`${id}flag`);
+    text(`${id}ip`, p?.ip ?? ""); text(`${id}land`, name);
+    f.classList.toggle("none", !name); f.style.backgroundImage = name ? `url(flags/${p.country.toLowerCase()}.svg)` : "";
+  };
+  $("route").hidden = !S.here;
+  end("here", S.here); end("there", on ? S.there : null);
+  $("leak").hidden = $("dots2").hidden = !l;
+  if (l) { const [ic, words] = leakSaid(); use("leakicon", ic); text("leaktext", words); $("leak").classList.toggle("bad", l.state === "leak"); }
+}
+$("leak").onclick = () => toDns();
+// A search, extra tunnels, a note and a long name all want room. The two ends take what is left: both, only the one that counts now, or
+// none. A single tunnel's field gives way before that.
+function fit() {
+  const home = $("home"), f = $("field");
+  for (const [end, low] of [["", 0], ["", 1], ["small", 0], ["small", 1], ["away", 0], ["away", 1]]) {
+    $("route").className = `route ${end}`; $("tiles").classList.toggle("low", !!low);
+    if (home.scrollHeight <= home.clientHeight && f.scrollHeight <= f.clientHeight) return;
+  }
 }
 function fact(id, value, unit) {
   const want = value ? `${value} ${unit}` : "–";
@@ -117,7 +146,7 @@ $("find").onclick = () => S.find ? act("stopfind") : toChoose();
 $("fewer").onclick = () => toChoose();
 $("noteoff").onclick = () => act("dismiss");
 $("noteact").onclick = e => { const { do: d, key } = e.currentTarget.dataset; d === "add" ? go("add") : d === "tunnel" ? toTunnel(S.tunnels.find(t => t.way === key)) : d === "vpn" ? act("mode", { text: "vpn" }) : d === "door" ? toDoor() : act(d, { key }); };
-$("toconfigs").onclick = () => { bySub = false; tab = shown = ""; go("configs"); };
+$("toconfigs").onclick = () => { bySub = false; tab = shown = ""; seek(""); go("configs"); };
 $("tophone").onclick = () => phone(S.now.config, S.now.name);
 
 // ---- groups: the same configs, sorted by where they came from, where they lead or what they are ----
@@ -130,9 +159,9 @@ function sorted() { // what suits the list as long as nobody has picked. A singl
   if (page !== "configs" ? new Set(S.configs.map(c => c.sub ?? "")).size > 1 : S.subs.length) return "sub";
   return S.configs.length <= few ? "none" : S.configs.filter(c => c.land).length * 2 > S.configs.length ? "land" : "kind";
 }
-function groups() {
+function groups(list = S.configs) {
   const w = sorted(), all = new Map(w === "sub" ? [["", "Added by hand"], ...S.subs.map(s => [s.key, s.name])].map(([k, name]) => [k, { name, list: [] }]) : []);
-  for (const c of S.configs) {
+  for (const c of list) {
     const k = c[w] ?? "";
     if (!all.has(k)) all.set(k, { name: k || "No country named", list: [] });
     all.get(k).list.push(c);
@@ -162,6 +191,30 @@ function tally(list) { // for the head of a group that is folded up
   return el("span", "v", busy || n || list.some(c => c.ping) ? `${n} answered${busy ? "…" : ""}` : "");
 }
 
+// ---- looking for a config ----
+// By its name, country, type or subscription, in every tab. Each word has to be somewhere. Letters count without their marks, and the
+// Arabic forms of ی and ک as the Persian ones, because keyboards give either.
+let query = "", before = ""; // the tab that was open before
+const flat = t => [...t].map(ch => ({ "ي": "ی", "ى": "ی", "ك": "ک" })[ch] ?? (/[٠-٩۰-۹]/.test(ch) ? String(ch.codePointAt(0) & 15) : ch.normalize("NFD")[0].toLowerCase()));
+const wanted = () => flat(query).join("").split(/\s+/).filter(Boolean);
+function seek(t) {
+  if (!query && t) { before = tab; tab = "all"; } else if (query && !t) tab = before;
+  query = t; $("cfindoff").hidden = !t; if ($("cfind").value !== t) $("cfind").value = t;
+}
+function hits() {
+  const words = wanted(), subs = new Map(S.subs.map(s => [s.key, s.name]));
+  return words.length ? S.configs.filter(c => { const all = flat([c.name, c.land, c.kind, subs.get(c.sub)].join(" ")).join(""); return words.every(w => all.includes(w)); }) : S.configs;
+}
+function named(name) { // with what was looked for underlined
+  const words = wanted(), s = el("span", "n"); if (!words.length) { s.append(name); return s; }
+  const ch = [...name], low = flat(name), on = ch.map(() => false);
+  for (const w of words.map(w => [...w])) for (let i = 0; i + w.length <= low.length; i++) if (w.every((x, k) => low[i + k] === x)) on.fill(true, i, i + w.length);
+  for (let i = 0, k; i < ch.length; i = k) { for (k = i; k < ch.length && on[k] === on[i]; k++); const t = ch.slice(i, k).join(""); s.append(on[i] ? el("mark", "", t) : t); }
+  return s;
+}
+$("cfind").oninput = e => { seek(e.target.value); $("list").scrollTop = 0; draw(); };
+$("cfindoff").onclick = () => { seek(""); $("cfind").focus(); draw(); };
+
 // ---- configs ----
 function configs() {
   const box = $("list"), all = S.configs, canPing = !S.find && online();
@@ -170,7 +223,7 @@ function configs() {
   const line = c => {
     const b = button("cf" + (c.current ? " cur" : ""), "", () => { opened = opened === c.key ? "" : c.key; draw(); }), out = [b];
     b.setAttribute("aria-expanded", opened === c.key);
-    b.append(el("span", "n", c.name));
+    b.append(named(c.name));
     const ping = c.pinging ? "…" : c.ping > 0 ? ms(c.ping) : c.ping ? "–" : "", said = c.state === "silent" && c.ping > 0 ? "Answers again" : states[c.state];
     if (c.down > 0) b.append(el("span", "", speed(c.down)), el("span", "", c.up > 0 ? speed(c.up) : "–"), el("span", "", `${secs(c.open)} s`), el("span", "ping", ping));
     else if (said) b.append(el("span", "m", said), el("span", "ping", ping));
@@ -187,19 +240,20 @@ function configs() {
   const rows = (list, key) => {
     const silent = list.filter(c => c.state === "silent" && !(c.ping > 0)), out = list.filter(c => !silent.includes(c)).flatMap(line);
     if (!silent.length) return out;
-    const open = isOpen(key, false), m = button("more", `${silent.length} gave no answer`, () => { folds.set(key, !open); draw(); });
+    const open = isOpen(key, !!query), m = button("more", `${silent.length} gave no answer`, () => { folds.set(key, !open); draw(); });
     m.setAttribute("aria-expanded", open); m.append(icon("chev")); out.push(m);
     const dead = silent.filter(c => !c.other); // the rest works on another network
     if (open) { out.push(...silent.flatMap(line)); if (!S.find && dead.length) out.push(el("div", "acts", button("sbtn", dead.length === silent.length ? `Remove these ${dead.length}` : `Remove the ${dead.length} that work nowhere`, () => { folds.set(key, false); act("remove", { keys: keys(dead) }); }))); }
     return out;
   };
-  const [list, open] = tabs(), n = open.list.length, sub = S.subs.find(s => s.key === open.sub), acts = [];
+  const [list, open] = tabs(), n = open.list.length, sub = !query && S.subs.find(s => s.key === open.sub), acts = [];
+  $("cfind").placeholder = `Search ${all.length} config${all.length === 1 ? "" : "s"}`;
   drawTabs(list, open);
-  if (list.length > 1 && open !== list[0] || sub) {
-    if (n > 1) { const b = button("sbtn", "Find the best of these", () => act("find", { keys: keys(open.list) })); b.disabled = !!S.find || !online(); acts.push(b); } // it stays, so that "Remove" does not change its place
+  if (list.length > 1 && open !== list[0] || sub || query && n) {
+    if (n > 1) { const b = button("sbtn", `Find the best of these${query ? ` ${n}` : ""}`, () => act("find", { keys: keys(open.list) })); b.disabled = !!S.find || !online(); acts.push(b); } // it stays, so that "Remove" does not change its place
     if (sub) acts.push(button("sbtn" + (sure === sub.key ? " er sure" : ""), sure !== sub.key ? "Remove" : n === 1 ? "Remove 1 config?" : n ? `Remove ${n} configs?` : "Remove it?", e => removeSub(open, list, e)));
   }
-  keep(box, () => box.replaceChildren(...(acts.length ? [el("div", "acts", ...acts)] : []), ...(n ? rows(open.list, `silent ${open.key}`) : [el("p", "how", sub?.links ? "No configs of its own" : "Not loaded yet")])));
+  keep(box, () => box.replaceChildren(...(acts.length ? [el("div", "acts", ...acts)] : []), ...(n ? rows(open.list, `${query ? "found" : "silent"} ${open.key}`) : [el("p", "how", query ? `Nothing found for “${query.trim()}”` : sub?.links ? "No configs of its own" : "Not loaded yet")])));
   const busy = all.some(c => c.pinging);
   $("configs").classList.toggle("pinged", busy || all.some(c => c.ping));
   $("ping").hidden = !canPing || !n; text("ping", busy ? "Stop ping" : "Ping"); $("ping").dataset.do = busy ? "endping" : "ping";
@@ -211,8 +265,8 @@ function configs() {
 }
 // The groups as tabs, after one with all configs. Until one is picked, the tab with the config in use is open.
 function tabs() {
-  const sets = groups(), all = { key: "all", name: "All", list: S.configs }, list = sets.length > 1 ? [all, ...sets] : sets[0]?.sub ? sets : [];
-  return [list, list.find(t => t.key === tab) ?? list.find(t => t !== all && t.list.some(c => c.current)) ?? list[0] ?? all];
+  const found = hits(), some = groups().length > 1, sets = groups(found).filter(g => !query || g.list.length), all = { key: "all", name: "All", list: found }, list = sets.length > 1 || query && some ? [all, ...sets] : sets[0]?.sub ? sets : [];
+  return [list, list.find(t => t.key === tab) ?? (query ? all : null) ?? list.find(t => t !== all && t.list.some(c => c.current)) ?? list[0] ?? all];
 }
 function drawTabs(list, open) {
   const box = $("tabs"), here = t => t.key !== "all" && t.list.some(c => c.current), dead = t => t.list.length > 0 && t.list.every(c => !answers(c) && (c.state === "silent" || c.ping));
@@ -271,7 +325,7 @@ function keep(box, draw) {
   if (i >= 0) all()[Math.min(i, all().length - 1)]?.focus({ preventScroll: true });
 }
 $("toadd").onclick = () => go("add");
-$("ping").onclick = e => { const [, open] = tabs(); act(e.currentTarget.dataset.do, open.key === "all" ? {} : { keys: keys(open.list) }); };
+$("ping").onclick = e => { const [, open] = tabs(); act(e.currentTarget.dataset.do, open.key === "all" && !query ? {} : { keys: keys(open.list) }); };
 
 // ---- ticking configs: what a search looks at, and what an extra tunnel uses ----
 let ticks = new Set();
@@ -350,10 +404,10 @@ async function phone(key, name) {
   const set = [r.fragment && `Fragment on: ${r.fragment}.`, r.mux ? `Mux on: ${r.mux}.` : "Mux off."].filter(Boolean).join(" ");
   $("phonehint").hidden = !r.fragment && !r.mux;
   text("phonehint", `In the phone’s app: ${set}`);
-  text("copy", "Copy link");
+  text("copylink", "Copy link");
   go("phone");
 }
-$("copy").onclick = async () => { await call("/api/copy", { text: phoneLink }); text("copy", "Copied"); setTimeout(() => text("copy", "Copy link"), 2000); };
+$("copylink").onclick = async () => { await call("/api/copy", { text: phoneLink }); text("copylink", "Copied"); setTimeout(() => text("copylink", "Copy link"), 2000); };
 
 // ---- a newer version of the app ----
 const part100 = u => u.size ? Math.floor(u.got / u.size * 100) : 0, mb = n => (n / 1e6).toFixed(n < 9.95e6 ? 1 : 0);
@@ -444,8 +498,8 @@ function settings() {
     toggle("Iranian sites skip the tunnel", S.iran, on => act("iran", { on })),
     link("Apps and sites", [many(S.tunnels.length, "tunnel"), many(S.rules.length, "rule")].filter(Boolean).join(", ") || "No rules", () => go("rules")),
     ...(S.tunnels.length ? [toggle("If a tunnel fails, use the main one", S.lend, on => act("lend", { on }))] : []),
-    ...(S.subs.length ? [link("Subscriptions", S.subs.length, () => { bySub = true; tab = shown = ""; go("configs"); })] : []),
-    ...(S.mode === "vpn" ? [link("DNS", dnsName(S.dns), () => { dnsPick = ownText(S.dns) ? "own" : S.dns; $("dnsown").value = ownText(S.dns); said(""); go("dns"); })] : []),
+    ...(S.subs.length ? [link("Subscriptions", S.subs.length, () => { bySub = true; tab = shown = ""; seek(""); go("configs"); })] : []),
+    ...(S.mode === "vpn" ? [link("DNS", dnsName(S.dns), toDns)] : []),
     toggle("Move to a better config by itself", S.move, on => act("move", { on })),
     toggle("Open when the computer starts", S.login, on => call("/api/login", { on }).then(refresh)))];
   if (S.networks.length) out.push(block("Networks", ...S.networks.map(n => {
@@ -578,6 +632,7 @@ const servers = [["", "Automatic"], ["system", "This computer’s own"], ["1.1.1
 const ownText = d => servers.some(([k]) => k === d) ? "" : d;
 const dnsName = d => servers.find(([k]) => k === d)?.[1] ?? d;
 let dnsPick = "";
+function toDns() { dnsPick = ownText(S.dns) ? "own" : S.dns; $("dnsown").value = ownText(S.dns); said(""); go("dns"); }
 // The computer's own can be changed in the system's settings while this page is open.
 const lookAtNames = () => { if (page === "dns" && !document.hidden) call("/api/do", { do: "ownnames" }).then(refresh).catch(() => { }); };
 setInterval(lookAtNames, 2000); addEventListener("focus", lookAtNames);
@@ -592,6 +647,12 @@ function dns() {
     l.append(r); return l;
   })));
   $("dnsown").hidden = dnsPick !== "own";
+  $("dnslist").hidden = $("dnssave").hidden = S.mode !== "vpn"; // in the other modes the programs that are covered leave names to Rah
+  $("asked").hidden = !S.leak; if (!S.leak) return;
+  const [ic, words] = leakSaid(), r = told(S.leak.state === "leak" ? "er" : "", ic, words), again = button("sbtn", "Check again", () => act("outside", { on: true }));
+  again.disabled = S.leak.state === "asking"; r.append(el("span", "v", again));
+  const by = S.leak.by?.length ? el("div", "row", el("span", "", S.leak.state === "none" ? "Answered by" : "Asked at"), el("span", "v", S.leak.by.join(", "))) : null;
+  keep($("asked"), () => $("asked").replaceChildren(r, ...(by ? [by] : [])));
 }
 $("dnssave").onclick = async () => {
   const b = $("dnssave"); b.disabled = true; text("dnssave", "Checking…"); said("");
@@ -629,8 +690,9 @@ $("back").onclick = goBack;
 $("gear").onclick = () => go("settings");
 addEventListener("keydown", e => {
   if (sure && e.repeat) e.preventDefault(); // a key held down asks, but does not answer
+  if (page === "configs" && (e.key === "f" && (e.metaKey || e.ctrlKey) || e.key.length === 1 && e.key !== " " && !e.metaKey && !e.ctrlKey && !e.altKey && !/^(INPUT|SELECT)$/.test(document.activeElement?.tagName))) { $("cfind").focus(); if (e.metaKey || e.ctrlKey) e.preventDefault(); return; }
   if (e.key !== "Escape") return;
-  if (sure) { sure = ""; draw(); } else if (page !== "home") goBack();
+  if (page === "configs" && query) { seek(""); draw(); } else if (sure) { sure = ""; draw(); } else if (page !== "home") goBack();
 });
 $("min").onclick = () => call("/api/window", { text: "min" });
 $("close").onclick = () => call("/api/window", { text: "close" });
@@ -648,6 +710,8 @@ async function refresh() {
 }
 setInterval(refresh, 500);
 document.addEventListener("visibilitychange", refresh);
+const lookOutside = () => { if (!document.hidden) call("/api/do", { do: "outside" }).catch(() => { }); }; // it only asks for what is no longer fresh
+setInterval(lookOutside, 60000); for (const w of ["focus", "visibilitychange"]) addEventListener(w, lookOutside);
 refresh();
 // The web view hands the first button the keyboard when the window opens. The outline waits until keys are used.
 addEventListener("keydown", () => document.documentElement.classList.add("keys"), true);

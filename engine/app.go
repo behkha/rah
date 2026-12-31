@@ -65,23 +65,28 @@ type App struct {
 	ownDNS   []string
 	other    string // the name of another VPN that is on
 
-	configs  []*Config
-	called   map[string]string
-	pings    map[string]pong // what pings on this line found, by config
-	pinging  *pinging        // nil when none is under way
-	phase    string
-	now      *Pick
-	covers   string               // what the running connection covers: whole, browsers
-	sides    map[string]sideShown // how its extra tunnels do, by way
-	lent     map[string]bool      // those that shall use the main one until they find a way
-	port     int                  // its local port for what the app itself asks for
-	note     *Note
-	progress *Progress
-	find     *finding
-	offer    *offer
-	rechecks time.Time
-	subsTry  time.Time
-	update   *update
+	configs   []*Config
+	called    map[string]string
+	pings     map[string]pong // what pings on this line found, by config
+	pinging   *pinging        // nil when none is under way
+	phase     string
+	now       *Pick
+	covers    string               // what the running connection covers: whole, browsers
+	sides     map[string]sideShown // how its extra tunnels do, by way
+	lent      map[string]bool      // those that shall use the main one until they find a way
+	port      int                  // its local port for what the app itself asks for
+	runs      Spec                 // the connection itself
+	there     *Place               // where it comes out, nil while that is not known
+	leak      *Leak                // who hears the names meanwhile, nil while that is not known
+	outside   context.CancelFunc   // ends the look for those two
+	outsideAt time.Time
+	note      *Note
+	progress  *Progress
+	find      *finding
+	offer     *offer
+	rechecks  time.Time
+	subsTry   time.Time
+	update    *update
 }
 
 // NewApp opens the store in dir. Nothing on the computer is touched before Run.

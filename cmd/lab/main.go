@@ -33,6 +33,10 @@ func main() {
 		engine.LabNames(text)
 		return
 	}
+	if os.Getenv("LAB") == "leak" {
+		engine.LabLeak(text)
+		return
+	}
 	if os.Getenv("LAB") == "hosts" {
 		engine.LabHosts(text)
 		return

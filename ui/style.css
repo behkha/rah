@@ -55,13 +55,29 @@ button:disabled { opacity: .45; }
 .field .cbtn { margin-top: auto; flex: none; height: 52px; width: 100%; font-size: 16px; justify-content: space-between; padding: 0 7px 0 22px; background: var(--fc); color: var(--fo); }
 .look:not([hidden]) + .cbtn { margin-top: 0; }
 .cbtn:not(:disabled):hover { background: color-mix(in oklab, var(--fc, var(--cm)) 86%, var(--fo, var(--ocm))); }
+/* the address of the line and the one the connection comes out at, the names' mark between them */
+.route { margin-top: auto; margin-bottom: 20px; padding-top: 12px; display: grid; grid-template-columns: 1fr 1fr; gap: 10px 12px; }
+.route:not([hidden]) ~ .look, .route:not([hidden]) ~ .cbtn { margin-top: 0; }
+.link { grid-column: 1 / -1; display: flex; align-items: center; gap: 10px; min-height: 30px; }
+.flag { width: 30px; height: 30px; border-radius: 50%; flex: none; background: center / cover no-repeat; box-shadow: 0 0 0 2px color-mix(in oklab, currentColor 18%, transparent); }
+.flag.none { box-shadow: none; border: 2px dashed color-mix(in oklab, currentColor 55%, transparent); }
+.dots { flex: 1; min-width: 12px; height: 4px; background: radial-gradient(circle at 2px 2px, currentColor 1.7px, transparent 2.1px) 0 0 / 9px 4px repeat-x; }
+.field:not(.on) .dots { opacity: .35; } .field.try .dots { opacity: .8; animation: run .7s linear infinite; } @keyframes run { to { background-position-x: 9px; } }
+.end { display: grid; align-content: start; gap: 1px; font-size: 14px; } .end.there { text-align: end; } .end > * { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ip { font-size: 15px; font-weight: 500; font-variant-numeric: tabular-nums; user-select: text; -webkit-user-select: text; }
+.leak { display: flex; align-items: center; gap: 6px; min-height: 28px; padding: 0 11px 0 9px; border-radius: var(--rf); font-size: 13px; font-weight: 500; white-space: nowrap; background: color-mix(in oklab, currentColor 13%, transparent); }
+.leak:hover { background: color-mix(in oklab, currentColor 20%, transparent); } .leak .ic { width: 15px; height: 15px; } .leak.bad { background: var(--wait-t); color: var(--wait-k); }
+.field:has(+ .tiles:not([hidden])) .route { padding-top: 8px; margin-bottom: 14px; }
+/* where there is no room for both ends the one that counts now stays, in one line. See fit in app.js */
+.route.away { display: none; } .route.small { display: flex; align-items: center; margin-bottom: 14px; gap: 10px; } .small > .link, .small > .end { display: contents; } .small .dots { display: none; } .small .flag { width: 24px; height: 24px; order: 1; } .small .ip { order: 2; margin-inline-end: auto; } .small .leak, .small .land { order: 3; }
+.field.on .small > .here, .field.on .small .link > .here, .field.on .small .land, .field:not(.on) .small > .there, .field:not(.on) .small .link > .there { display: none; }
 .disc { width: 38px; height: 38px; border-radius: 50%; display: grid; place-items: center; background: var(--fo); color: var(--fc); }
 /* the extra tunnels, each in a field of its own under the big one */
 .field:has(+ .tiles:not([hidden])) { flex: 1.7 1 0; min-height: min-content; }
-.tiles { flex: 1 1 0; min-height: 56px; margin: 6px 10px 0; display: grid; grid-auto-rows: minmax(0, 1fr); gap: 6px; } .tiles.two { grid-template-columns: 1fr 1fr; } .tiles.rows { min-height: 100px; }
+.tiles { flex: 1 1 0; min-height: 70px; margin: 6px 10px 0; display: grid; grid-auto-rows: minmax(0, 1fr); gap: 6px; } .tiles.low, .tiles.two { min-height: 56px; } .tiles.two { grid-template-columns: 1fr 1fr; } .tiles.rows { min-height: 107px; }
 .tiles .field { margin: 0; padding: 4px 22px; justify-content: center; text-align: start; } .tiles.two .field { padding: 4px 16px; }
-.tiles .t { flex: none; font-size: 34px; line-height: 1.2; font-weight: 450; letter-spacing: -.02em; } .tiles.two .t { font-size: 20px; letter-spacing: -.01em; }
-.tiles .u { flex: none; display: flex; align-items: center; gap: 8px; font-size: 15px; } .tiles.two .u { font-size: 13px; gap: 6px; } .tiles .t, .tiles .u span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tiles .t { flex: none; font-size: 34px; line-height: 1.2; font-weight: 450; letter-spacing: -.02em; } .tiles.two .t, .tiles.low .t { font-size: 20px; letter-spacing: -.01em; }
+.tiles .u { flex: none; display: flex; align-items: center; gap: 8px; font-size: 15px; } .tiles.two .u, .tiles.low .u { font-size: 13px; gap: 6px; } .tiles .t, .tiles .u span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .lo { flex: none; padding: 18px 20px 14px; display: grid; gap: 12px; }
 .facts { display: grid; grid-template-columns: repeat(3, 1fr); margin: 0; }
 .facts div { display: flex; flex-direction: column; }
@@ -87,7 +103,11 @@ button:disabled { opacity: .45; }
 .sub { padding: 2px 20px 20px; gap: 12px; }
 .head { display: flex; align-items: center; justify-content: space-between; min-height: 36px; }
 h2 { margin: 0; font-size: 26px; font-weight: 500; letter-spacing: -.02em; line-height: 1.2; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.unseen { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 label, .lab { color: var(--k2); }
+.find { position: relative; flex: 1; margin-inline-end: 8px; } .find > .ic { position: absolute; inset: 0 auto 0 12px; margin: auto; color: var(--k2); pointer-events: none; } .head > .find + .v { margin: 0; }
+.find input:not([type=checkbox], [type=radio]) { height: 36px; padding: 0 36px 0 38px; border-radius: var(--rf); border-color: transparent; font-size: 14px; } .find input::placeholder { color: var(--k2); opacity: 1; } .find .ib { position: absolute; inset: 0 4px 0 auto; margin: auto; }
+mark { background: none; color: inherit; font-weight: 600; text-decoration: underline 1.5px; text-underline-offset: 3px; }
 .scroll { overflow-y: auto; scrollbar-width: thin; scrollbar-color: var(--line) transparent; }
 .cols, .cf { display: grid; grid-template-columns: 1fr 44px 40px 48px; gap: 8px; align-items: center; }
 .pinged .cols, .pinged .cf { grid-template-columns: 1fr 32px 32px 40px 50px; }
@@ -154,7 +174,7 @@ textarea { height: 150px; flex: none; resize: none; line-height: 1.6; font-size:
 #upweb { color: var(--k2); }
 .pick { appearance: none; -webkit-appearance: none; margin: 0 0 0 auto; width: 20px; height: 20px; border-radius: 50%; box-shadow: inset 0 0 0 1px var(--line); flex: none; }
 .pick:checked { box-shadow: inset 0 0 0 6px var(--cm); }
-#dnslist label { color: inherit; } #dnslist .v { margin-inline-start: 0; }
+#asked .row > :first-child { display: grid; } #asked .v { overflow: hidden; } #asked .v:not(:has(button)) { display: block; text-overflow: ellipsis; } #dnslist label { color: inherit; } #dnslist .v { margin-inline-start: 0; }
 .said { margin: 0; min-height: 18px; color: var(--k2); } .said.er { color: var(--bad); }
 #colors { display: flex; flex-wrap: wrap; gap: 8px; }
 #colors input { appearance: none; -webkit-appearance: none; width: 28px; height: 28px; margin: 0; border-radius: 10px; background: var(--c); } #colors input:checked { box-shadow: 0 0 0 2px var(--g), 0 0 0 4px var(--k); }
@@ -178,5 +198,5 @@ body.sub-open #min { margin-inline-start: auto; }
 .windows .field .cbtn { height: 46px; padding: 0 6px 0 18px; } .windows .disc { border-radius: 4px; width: 34px; height: 34px; }
 .windows .big { font-weight: 400; } .windows .facts dd { font-weight: 400; }
 .windows .bar .back { width: 36px; margin-inline-start: -8px; }
-@media (prefers-reduced-motion: reduce) { * , *::before, *::after { transition: none !important; } }
+@media (prefers-reduced-motion: reduce) { * , *::before, *::after { transition: none !important; animation: none !important; } }
 @media (forced-colors: active) { .cbtn, .sbtn, .field, .tgl { border: 1px solid ButtonText; } .tab[aria-selected=true] { outline: 2px solid Highlight; } }

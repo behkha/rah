@@ -6,7 +6,6 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
-	"strings"
 	"sync"
 	"time"
 )
@@ -154,12 +153,12 @@ func (d *data) network(id Identity) *Network {
 	n := d.Networks[id.Key]
 	if n == nil {
 		n = &Network{Key: id.Key, Name: id.Name, Color: id.Color}
-		if one := d.Networks[nameless]; one != nil && strings.HasPrefix(id.Key, "as") {
+		if one := d.Networks[nameless]; one != nil && id.iranian() {
 			n.Picks, n.Pinned = one.Picks, one.Pinned // good enough to connect with. As Checked is empty, a search follows
 		}
 		d.Networks[id.Key] = n
 	}
-	if strings.HasPrefix(id.Key, "as") {
+	if id.iranian() {
 		delete(d.Networks, nameless)
 	}
 	d.LastKey = id.Key

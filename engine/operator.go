@@ -99,6 +99,11 @@ type Identity struct {
 	Country string `json:"country"`
 }
 
+// iranian says whether it is an operator in Iran. The key of a network in American Samoa starts with "as-".
+func (id Identity) iranian() bool {
+	return strings.HasPrefix(id.Key, "as") && !strings.HasPrefix(id.Key, "as-")
+}
+
 // Operator names the one an address belongs to.
 func Operator(ip string) string { return identify(ip, "").Name }
 
@@ -182,7 +187,7 @@ func (l Line) Look(whole context.Context) (Identity, Reach) {
 					case <-time.After(1500 * time.Millisecond):
 					}
 				}
-				if ip, loc := trace(ctx, l, edge, secure); ip != "" {
+				if ip, loc := trace(ctx, l.Dial, edge, secure); ip != "" {
 					found <- answer{ip, loc}
 				}
 			}()
@@ -238,10 +243,11 @@ collect:
 	return Identity{}, ReachNone
 }
 
-func trace(ctx context.Context, l Line, edge string, secure bool) (ip, loc string) {
+// trace asks Cloudflare at one of its addresses where a connection over dial comes from.
+func trace(ctx context.Context, dial dialFunc, edge string, secure bool) (ip, loc string) {
 	const host = "www.cloudflare.com"
 	port := map[bool]string{true: ":443", false: ":80"}[secure]
-	conn, err := l.Dial(ctx, "tcp", edge+port)
+	conn, err := dial(ctx, "tcp", edge+port)
 	if err != nil {
 		return
 	}

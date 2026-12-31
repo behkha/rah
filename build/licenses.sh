@@ -19,6 +19,10 @@ part() { printf '\n\n%s\n%s\n%s\n\n' "$(printf '=%.0s' {1..100})" "$1" "$(printf
   echo "Copyright (c) 2009 Kazuhiko Arase"
   echo
   sed -n '/^Permission is hereby/,$p' LICENSE
+  part "circle-flags, ui/flags (https://github.com/HatScripts/circle-flags)"
+  echo "Copyright (c) 2026 HatScripts"
+  echo
+  sed -n '/^Permission is hereby/,$p' LICENSE
   part "Which address belongs to which operator, engine/iran.tsv"
   echo "From https://iptoasn.com, public domain (PDDL v1.0)."
 } > THIRD-PARTY-LICENSES.txt.new
