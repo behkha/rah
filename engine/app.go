@@ -76,6 +76,8 @@ type App struct {
 	covers    string               // what the running connection covers: whole, browsers
 	sides     map[string]sideShown // how its extra tunnels do, by way
 	ends      map[string]sideEnd   // where those come out
+	seen      map[string]Seen      // what the sites on the list see
+	seeing    context.CancelFunc   // ends the check of those
 	lent      map[string]bool      // those that shall use the main one until they find a way
 	port      int                  // its local port for what the app itself asks for
 	runs      Spec                 // the connection itself
@@ -90,7 +92,8 @@ type App struct {
 	rechecks  time.Time
 	subsTry   time.Time
 	update    *update
-	renewed   bool // this is the first start of a new version
+	hello     *Note    // what to tell once at the first start after an update
+	before    []string // where the version before this one lies until this one has run for a while
 }
 
 // NewApp opens the store in dir. Nothing on the computer is touched before Run.
@@ -100,7 +103,7 @@ func NewApp(dir string) (*App, error) {
 		return nil, err
 	}
 	journal.path = filepath.Join(dir, "rah.log")
-	a := &App{store: s, phase: Off, called: map[string]string{}, pings: map[string]pong{}, ends: map[string]sideEnd{}, update: &update{}, wake: make(chan struct{}, 1), peek: make(chan struct{}, 1), gone: make(chan struct{})}
+	a := &App{store: s, phase: Off, called: map[string]string{}, pings: map[string]pong{}, ends: map[string]sideEnd{}, seen: map[string]Seen{}, update: &update{}, wake: make(chan struct{}, 1), peek: make(chan struct{}, 1), gone: make(chan struct{})}
 	s.read(func(d *data) {
 		for _, n := range d.Networks {
 			for _, p := range n.Picks { // from an earlier run, under the names of that time
@@ -164,12 +167,17 @@ func (a *App) Wait(limit time.Duration) {
 	case <-a.gone:
 	case <-time.After(limit):
 	}
+	a.proven() // who ends like this has not fallen over
 }
 
 func (a *App) set(f func()) {
 	a.mu.Lock()
 	phase, told := a.phase, a.note
 	f()
+	if a.phase != On && a.outside != nil { // what sites see is only asked about a connection that is up
+		a.outside()
+		a.outside = nil
+	}
 	a.version++
 	if a.phase != phase {
 		note("shows %s, was %s", a.phase, phase)
@@ -299,7 +307,7 @@ func (a *App) leaveLine(f func()) {
 // lookAt finds out whose line this is and how far it reaches.
 func (a *App) lookAt(ctx context.Context, line Line) {
 	a.mu.Lock()
-	a.looked = time.Now()
+	a.looked = time.Now().Round(0) // by the clock on the wall, which goes on during sleep
 	a.mu.Unlock()
 	t0 := time.Now()
 	id, reach := line.Look(ctx)

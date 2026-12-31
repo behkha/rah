@@ -56,6 +56,7 @@ type data struct {
 	Tunnels    []Extra             `json:"tunnels,omitempty"`    // beside the main one
 	Lend       bool                `json:"lend,omitempty"`       // one without a way through uses the main one
 	DNS        string              `json:"dns,omitempty"`        // "" automatic, "system", or addresses
+	Sites      []string            `json:"sites"`                // whose view of this computer the person checks, null until they change the list
 	Stay       bool                `json:"stay,omitempty"`       // do not change the config by itself
 	WasOn      bool                `json:"wasOn,omitempty"`
 	Port       int                 `json:"port,omitempty"` // the local port used last
@@ -154,7 +155,10 @@ func (d *data) network(id Identity) *Network {
 	if n == nil {
 		n = &Network{Key: id.Key, Name: id.Name, Color: id.Color}
 		if one := d.Networks[nameless]; one != nil && id.iranian() {
-			n.Picks, n.Pinned = one.Picks, one.Pinned // good enough to connect with. As Checked is empty, a search follows
+			n.Picks, n.Pinned, n.Place = one.Picks, one.Pinned, one.Place // good enough to connect with. As Checked is empty, a search follows
+			if one.Name != unnamedOperator {                              // the person has typed one
+				n.Name, n.Color = one.Name, one.Color
+			}
 		}
 		d.Networks[id.Key] = n
 	}

@@ -175,6 +175,7 @@ func (a *App) astray(ctx context.Context, c *conn) bool {
 		a.leaveLine(func() { a.haveLine, a.known = false, false })
 		ring(a.peek)
 	default:
+		a.set(func() { a.id = id }) // its address may be another one by now
 		return false
 	}
 	return true
@@ -586,11 +587,11 @@ func (a *App) settle(c *conn, p Pick) {
 		if on = a.want; !on {
 			return // turned off in the last moment; the next step takes it down
 		}
-		if a.phase != On { // after a change of route what was known stays until there is an answer
+		if a.phase != On || a.now == nil || a.now.Config != p.Config { // on a better way for the same config what was known stays until there is an answer
 			a.there, a.leak = nil, nil
 		}
-		a.now, a.phase, a.note, a.port = &p, On, a.greeting(), c.spec.ownPort()
-		a.renewed = false
+		a.now, a.phase, a.note, a.port = &p, On, a.hello, c.spec.ownPort() // connecting has cleared what the window said before
+		a.hello = nil
 		a.covers = c.spec.covers()
 		a.now = a.standing()
 		if a.config(p.Config) == nil { // removed while it came up

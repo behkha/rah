@@ -3,7 +3,7 @@
 set -e
 cd "$(dirname "$0")/.."
 export MACOSX_DEPLOYMENT_TARGET=13.0 CGO_CFLAGS="-O2 -mmacosx-version-min=13.0" CGO_LDFLAGS="-mmacosx-version-min=13.0"
-V=$(sed -n 's/^const Version = "\(.*\)"/\1/p' engine/helper.go)
+V=$(sed -n 's/^var Version = "\([^"]*\)".*/\1/p' engine/helper.go)
 A=dist/Rah.app/Contents
 rm -rf dist/Rah.app && mkdir -p $A/MacOS $A/Resources
 build() { go build -tags production -trimpath -ldflags="-s -w" -o "$1" .; }

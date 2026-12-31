@@ -147,6 +147,8 @@ var countryNames = map[string]string{"TR": "Turkey", "AE": "Emirates", "DE": "Ge
 	"LU": "Luxembourg", "LV": "Latvia", "MD": "Moldova", "NO": "Norway", "PL": "Poland", "PT": "Portugal", "RO": "Romania", "RS": "Serbia",
 	"RU": "Russia", "SA": "Saudi Arabia", "SG": "Singapore", "SK": "Slovakia", "TW": "Taiwan", "UA": "Ukraine", "ZA": "South Africa"}
 
+const unnamedOperator = "Unknown operator"
+
 // tidyName turns a registry line such as "RESPINA-AS Respina Networks & Beyond PJSC" into a short name.
 func tidyName(d string) string {
 	words := strings.Fields(strings.ReplaceAll(d, `"`, ""))
@@ -156,7 +158,7 @@ func tidyName(d string) string {
 	if len(words) > 2 {
 		words = words[:2]
 	}
-	return first(strings.Trim(strings.Join(words, " "), ",. "), "Unknown operator")
+	return first(strings.Trim(strings.Join(words, " "), ",. "), unnamedOperator)
 }
 
 // Reach says how far the plain line gets.

@@ -75,6 +75,22 @@ func ownNameServers(line Line) (out []string) {
 	return out
 }
 
+// asksRah says whether the system asks Rah for names: whether its entry comes first among those that are for every name.
+func asksRah() bool {
+	text, err := exec.Command("/usr/sbin/scutil", "--dns").Output()
+	if err != nil {
+		return false
+	}
+	all, _, _ := strings.Cut(string(text), "(for scoped queries)")
+	for _, block := range strings.Split(all, "resolver #")[1:] {
+		if strings.Contains(block, "\n  domain ") { // only for the names of one network, as Tailscale has it
+			continue
+		}
+		return strings.Contains(block, " : "+tunDNS+"\n") || strings.Contains(block, " : 172.19.0.1\n") // see useNameServer
+	}
+	return false
+}
+
 func scutil(lines ...string) error {
 	c := exec.Command("/usr/sbin/scutil")
 	c.Stdin = strings.NewReader(strings.Join(lines, "\n") + "\nquit\n")

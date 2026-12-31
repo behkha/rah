@@ -23,8 +23,8 @@
     <div class="st"><svg class="ic"><use id="sticon" href="#dots-i"/></svg><span id="status"></span></div>
     <div class="route" id="route" hidden>
       <div class="link"><span class="flag here" id="hereflag"></span><span class="dots"></span><button class="leak" id="leak" hidden><svg class="ic"><use id="leakicon" href="#dots-i"/></svg><span id="leaktext"></span></button><span class="dots" id="dots2"></span><span class="flag there" id="thereflag"></span></div>
-      <div class="end here"><span class="ip" id="hereip"></span><span class="land" id="hereland"></span></div>
-      <div class="end there"><span class="ip" id="thereip"></span><span class="land" id="thereland"></span></div>
+      <button class="end here" id="hereend"><span class="ip" id="hereip"></span><span class="land"><span id="hereland"></span><svg class="ic"><use href="#chev-i"/></svg></span></button>
+      <button class="end there" id="thereend"><span class="ip" id="thereip"></span><span class="land"><span id="thereland"></span><svg class="ic"><use href="#chev-i"/></svg></span></button>
     </div>
     <div class="look" id="look" hidden><span id="looktext"></span><div class="prog" id="prog"><i></i><i></i><i></i><i></i></div></div>
     <button class="cbtn" id="main"><span id="mainlabel"></span><span class="disc"><svg class="ic"><use id="mainicon" href="#pow-i"/></svg></span></button>
@@ -106,6 +106,15 @@
   <input id="dnsown" aria-label="DNS address" spellcheck="false" autocomplete="off" placeholder="1.2.3.4 or https://…" hidden>
   <p class="said" id="dnssaid" role="status"></p>
   <button class="cbtn wide" id="dnssave">Save</button>
+</main>
+
+<main id="sees" class="page sub" hidden>
+  <div class="head"><h2>What sites see</h2></div>
+  <form class="find" id="seeform"><svg class="ic"><use href="#plus-i"/></svg><input id="seeadd" aria-label="Add a site" placeholder="Add a site" spellcheck="false" autocomplete="off" autocapitalize="off"><button class="sbtn" id="seego" hidden>Add</button></form>
+  <p class="said er" id="seebad" role="status" hidden></p>
+  <div class="scroll list" id="seelist"></div>
+  <p class="said" id="seesaid" role="status"></p>
+  <button class="cbtn wide" id="dosee"></button>
 </main>
 
 <main id="rules" class="page sub" hidden>

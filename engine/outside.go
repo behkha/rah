@@ -38,11 +38,12 @@ const (
 	LeakAsking  = "asking"
 	LeakNone    = "none"
 	LeakThere   = "leak"    // a server of the line's operator or country was asked
-	LeakChosen  = "chosen"  // the person's own DNS server is reached past the tunnel, so the line can read along
+	LeakChosen  = "chosen"  // it is the person's wish: a DNS server past the tunnel, or a rest that skips it. The line can read along
+	LeakAside   = "aside"   // something else on this computer answers for names, and Rah cannot tell whether the line hears it
 	LeakUnknown = "unknown" // nobody could tell
 )
 
-const outsideFor = 10 * time.Minute // what was found out is asked for again after that, when somebody looks
+const outsideFor = 10 * time.Minute // what was found out is asked for again after that, when somebody looks. By the clock on the wall, which goes on during sleep
 
 // lookOutside finds out both for the connection that is up, beside everything else. What is known already stays until there is an answer.
 func (a *App) lookOutside(s Spec) {
@@ -53,7 +54,7 @@ func (a *App) lookOutside(s Spec) {
 			a.outside()
 		}
 		ctx, a.outside = context.WithCancel(a.root)
-		a.outsideAt, a.runs, line = time.Now(), s, a.id
+		a.outsideAt, a.runs, line = time.Now().Round(0), s, a.id
 		if a.leak == nil && s.Door == nil {
 			a.leak = &Leak{State: LeakAsking}
 		}
@@ -94,7 +95,7 @@ func (a *App) LookOutside(now bool) {
 	due := on && (now || age > outsideFor || a.there == nil && age > time.Minute)
 	line, no, moved := a.line, a.lineNo, a.online() && time.Since(a.looked) > outsideFor
 	if moved {
-		a.looked = time.Now()
+		a.looked = time.Now().Round(0)
 	}
 	s, root := a.runs, a.root
 	if due { // keep asks the extra tunnels again when it looks after them the next time
@@ -166,12 +167,17 @@ func (s Spec) leak(ctx context.Context, line Identity, out *Place, system nameAs
 			return l
 		}
 	}
-	dial := portDial(s.ownPort())
+	if !s.Whole && s.RestDirect { // a browser gives the name to Rah, which looks it up where the site is reached: on the line
+		l.State = LeakChosen
+		return l
+	}
+	dial, custom := portDial(s.ownPort()), slices.ContainsFunc(s.DNS, func(d NameServer) bool { return publicDNS[d.Addr] == "" })
 	ask := system
 	if !s.Whole {
+		covered := portDial(s.Port)
 		ask = func(ctx context.Context, name string) ([]string, error) {
 			// The core says yes to a connection before the far end has looked the name up. Only an answer shows that it has.
-			c := httpClient(dial, true, 8*time.Second)
+			c := httpClient(covered, true, 8*time.Second)
 			req, err := http.NewRequestWithContext(ctx, "GET", "http://"+name+"/", nil)
 			if err != nil {
 				return nil, err
@@ -203,7 +209,7 @@ func (s Spec) leak(ctx context.Context, line Identity, out *Place, system nameAs
 		l.State = LeakNone
 		var mine, others []string
 		for _, x := range seen {
-			if x.on(line, out) {
+			if x.on(line, out, custom) {
 				mine = append(mine, x.name())
 			} else {
 				others = append(others, x.name())
@@ -211,6 +217,8 @@ func (s Spec) leak(ctx context.Context, line Identity, out *Place, system nameAs
 		}
 		if l.By = others; len(mine) > 0 {
 			l.State, l.By = LeakThere, mine
+		} else if s.Whole && !asksRah() {
+			l.State = LeakAside // the servers alone do not show it: a router can pass questions on to Google, in the open
 		}
 		slices.Sort(l.By)
 		l.By = slices.Compact(l.By)
@@ -219,15 +227,21 @@ func (s Spec) leak(ctx context.Context, line Identity, out *Place, system nameAs
 	return l
 }
 
-// on says whether a server belongs to the line: to its operator, or to another one in its country. Where the connection comes out in the
-// same country only the operator's own count, because the server at its end may ask the others.
-func (x server) on(line Identity, out *Place) bool {
+// on says whether a server belongs to the line: to its operator, or to another one in its country. Only the operator's own count where the
+// connection comes out in the same country, because the server at its end may ask the others, and where the person has chosen a server
+// nobody knows, because that may be one of them. The well-known ones are in every country at once.
+func (x server) on(line Identity, out *Place, custom bool) bool {
 	own := identify(x.ip, x.country)
 	if own.Key == line.Key { // abroad a key stands for a neighbourhood of addresses
 		return true
 	}
-	return (out == nil || out.Country != line.Country) && (own.iranian() && line.iranian() || x.country != "" && x.country == line.Country)
+	if custom || out != nil && out.Country == line.Country || slices.Contains(everywhere, x.name()) {
+		return false
+	}
+	return own.iranian() && line.iranian() || x.country != "" && x.country == line.Country
 }
+
+var everywhere = []string{"Cloudflare", "Google", "Quad9", "OpenDNS", "AdGuard"}
 
 // Whose a server is, in the words people know. "AS42 Woodynet Inc." is where Quad9 stands.
 var (

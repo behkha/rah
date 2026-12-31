@@ -16,7 +16,7 @@ body { margin: 0; background: var(--g); color: var(--k); overflow: hidden; displ
   font: 400 13px/1.4 system-ui, -apple-system, "SF Pro Text", sans-serif; cursor: default; user-select: none; -webkit-user-select: none; }
 button, input, textarea { font: inherit; color: inherit; }
 button { border: 0; background: none; padding: 0; text-align: start; }
-button:disabled { opacity: .45; }
+button:disabled, [aria-disabled=true] { opacity: .45; }
 :focus-visible { outline: none; }
 .keys :focus-visible { outline: 2px solid currentColor; outline-offset: 2px; } /* once the keyboard is used */
 [hidden] { display: none !important; }
@@ -63,14 +63,16 @@ button:disabled { opacity: .45; }
 .flag.none { box-shadow: none; border: 2px dashed color-mix(in oklab, currentColor 55%, transparent); }
 .dots { flex: 1; min-width: 12px; height: 4px; background: radial-gradient(circle at 2px 2px, currentColor 1.7px, transparent 2.1px) 0 0 / 9px 4px repeat-x; }
 .field:not(.on) .dots { opacity: .35; } .field.try .dots { opacity: .8; animation: run .7s linear infinite; } @keyframes run { to { background-position-x: 9px; } }
-.end { display: grid; align-content: start; gap: 1px; font-size: 14px; } .end.there { text-align: end; } .end > * { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.ip { font-size: 15px; font-weight: 500; font-variant-numeric: tabular-nums; user-select: text; -webkit-user-select: text; }
-.leak { display: flex; align-items: center; gap: 6px; min-height: 28px; padding: 0 11px 0 9px; border-radius: var(--rf); font-size: 13px; font-weight: 500; white-space: nowrap; background: color-mix(in oklab, currentColor 13%, transparent); }
-.leak:hover { background: color-mix(in oklab, currentColor 20%, transparent); } .leak .ic { width: 15px; height: 15px; } .leak.bad { background: var(--wait-t); color: var(--wait-k); }
+.end { display: grid; align-content: start; gap: 1px; font-size: 14px; } .end:disabled { opacity: 1; } .end.there { text-align: end; justify-items: end; } .end > *, .land > span { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.land { display: flex; align-items: center; gap: 2px; } .land .ic { width: 14px; height: 14px; display: none; } .now .land .ic { display: block; } .end:hover .land span { text-decoration: underline; text-underline-offset: 3px; }
+.ip { font-size: 15px; font-weight: 500; font-variant-numeric: tabular-nums; }
+.leak { display: flex; align-items: center; gap: 6px; min-height: 28px; padding: 0 11px 0 9px; border-radius: var(--rf); font-size: 13px; font-weight: 500; white-space: nowrap; background: color-mix(in oklab, var(--obtx) 24%, transparent); } /* the other way than the words, so that they stay readable on every colour */
+.leak:hover { background: color-mix(in oklab, var(--obtx) 34%, transparent); } .leak .ic { width: 15px; height: 15px; } .leak.bad { background: var(--wait-t); color: var(--wait-k); }
 .field:has(+ .tiles:not([hidden])) .route { padding-top: 8px; margin-bottom: 14px; }
 /* where there is no room for both ends the one that counts now stays, in one line. See fit in app.js */
-.route.away { display: none; } .route.small { display: flex; align-items: center; margin-bottom: 14px; gap: 10px; } .small > .link, .small > .end { display: contents; } .small .dots { display: none; } .small .flag { width: 24px; height: 24px; order: 1; } .small .ip { order: 2; margin-inline-end: auto; } .small .leak, .small .land { order: 3; }
-.field.on .small > .here, .field.on .small .link > .here, .field.on .small .land, .field:not(.on) .small > .there, .field:not(.on) .small .link > .there { display: none; }
+.route.away { display: none; } .route.small { display: flex; align-items: center; margin-bottom: 14px; gap: 10px; } .small > .link { display: contents; } .small > .end { order: 2; margin-inline-end: auto; display: flex; align-items: center; gap: 8px; } .small .dots { display: none; } .small .flag { width: 24px; height: 24px; order: 1; } .small .leak { order: 3; }
+.field.on .small .land { position: absolute; width: 1px; height: 1px; clip-path: inset(50%); } /* still read out */
+.field.on .small > .here, .field.on .small .link > .here, .field:not(.on) .small > .there, .field:not(.on) .small .link > .there { display: none; }
 .disc { width: 38px; height: 38px; border-radius: 50%; display: grid; place-items: center; background: var(--fo); color: var(--fc); }
 /* the extra tunnels, each in a field of its own under the big one */
 .field:has(+ .tiles:not([hidden])) { flex: 1.7 1 0; min-height: min-content; }
@@ -180,6 +182,13 @@ textarea { height: 150px; flex: none; resize: none; line-height: 1.6; font-size:
 .said { margin: 0; min-height: 18px; color: var(--k2); } .said.er { color: var(--bad); }
 #colors { display: flex; flex-wrap: wrap; gap: 8px; }
 #colors input { appearance: none; -webkit-appearance: none; width: 28px; height: 28px; margin: 0; border-radius: 10px; background: var(--c); } #colors input:checked { box-shadow: 0 0 0 2px var(--g), 0 0 0 4px var(--k); }
+
+/* what sites see */
+#seeform { flex: none; margin: 0; } #seeform input { padding-inline-end: 76px; } #seeform .sbtn { position: absolute; inset: 0 4px 0 auto; margin: auto; min-height: 28px; height: 28px; padding: 0 12px; }
+.see { display: grid; grid-template-columns: 22px minmax(0, 1fr) auto; column-gap: 12px; align-items: center; width: 100%; min-height: 54px; padding: 6px 8px; border-radius: var(--rs); font-size: 14px; } .see:hover { background: var(--i); }
+.see .flag { width: 22px; height: 22px; } .see .n, .see .w { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .see .w { grid-column: 2 / -1; color: var(--k2); font-size: 13px; }
+.see.own .w { color: var(--wait-k); font-weight: 500; } .old .see > * { opacity: .55; }
+#seelist h3 { margin: 18px 8px 4px; font-size: 15px; font-weight: 500; } #seelist .row { padding: 0 8px; min-height: 36px; flex: none; } #seelist .odd { color: var(--wait-k); font-weight: 500; } #seelist .how { user-select: text; -webkit-user-select: text; } #seelist :is(.how, .acts) { padding-inline-start: 42px; }
 
 /* the mode and the proxy */
 .radio { color: inherit; } .radio .pick { margin: 0; }

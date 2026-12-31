@@ -1,7 +1,7 @@
 // Opens every page of the window in the Mac's own web engine, off screen, and measures it. A browser with another
 // engine does not show the same faults.
 //
-//   RAH_DATA=<folder with a state.json> Rah serve &          (a copy of real results fills the pages)
+//   RAH_DATA=<folder with a state.json> Rah serve &          (a copy of real results fills the pages; RAH_PORT for both when 8872 is taken)
 //   swiftc -o /tmp/rah-pages build/test/pages.swift && /tmp/rah-pages <folder for pictures> [light]
 //
 // room is what is left between the lowest part and the window's edge: 20, on the first page and the one with the code 0.
@@ -32,6 +32,7 @@ let steps: [(String, String?)] = [
   ("[...document.querySelectorAll('#list > .acts:first-child .sbtn')].find(b => b.textContent === 'Remove')?.click()", "remove"), // it only asks
   (press("#toadd"), "add"), (press("#back"), nil), (press("#back"), nil),
   (press("#find"), "choose"), (press("#back"), nil),
+  (press("#hereend"), "sees"), ("document.querySelector('#seelist .see').click(); document.querySelector('#seelist').scrollTop = 9999", "sees-end"), (press("#back"), nil),
   (press("#gear"), "settings"),
   ("[...document.querySelectorAll('#sets section')].find(s => s.textContent.startsWith('Networks')).querySelector('.row').click()", "network"), (press("#back"), nil),
   ("document.querySelector('#toupdate').click()", "update"), (press("#back"), nil),
@@ -50,7 +51,7 @@ let view = WKWebView(frame: NSRect(x: 0, y: 0, width: 400, height: 620))
 let window = NSWindow(contentRect: view.frame, styleMask: [.borderless], backing: .buffered, defer: false)
 window.appearance = app.appearance
 window.contentView = view
-view.load(URLRequest(url: URL(string: "http://127.0.0.1:8872/")!))
+view.load(URLRequest(url: URL(string: "http://127.0.0.1:\(ProcessInfo.processInfo.environment["RAH_PORT"] ?? "8872")/")!))
 
 func ask(_ js: String, _ then: @escaping (Any?) -> Void) {
   view.callAsyncJavaScript(js, arguments: [:], in: nil, in: .page) { r in

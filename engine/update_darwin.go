@@ -21,15 +21,20 @@ const installer = "Rah.dmg"
 
 var errByHand = errors.New("Rah could not take its own place here. Quit it, then drag the new one to Applications in the window that is open")
 
+// errUnfit says why a version stays out. By hand it would not run here either.
+type errUnfit string
+
+func (e errUnfit) Error() string { return string(e) }
+
 // runInstaller puts the version in the disk image where this one is. Where that does not work it opens the image, and the person does it
 // as the first time.
-func runInstaller(file, hash string) error {
-	if err := check(file, hash); err != nil {
+func runInstaller(file string, r *Release) error {
+	if err := check(file, r.Hash); err != nil {
 		return err
 	}
-	err := takePlace(file)
-	if err == nil {
-		return nil
+	err := takePlace(file, r.Version)
+	if unfit := errUnfit(""); err == nil || errors.As(err, &unfit) {
+		return err
 	}
 	note("update: it has to be done by hand: %v", err)
 	if err := exec.Command("/usr/bin/open", file).Run(); err != nil {
@@ -56,17 +61,24 @@ func bundle() (string, error) {
 
 const besideOld = ".rah-before-"
 
-// follow outlives this program. It waits for its end and opens the new version, which throws the old one away when it runs (tookPlace).
-// Where that does not happen and nothing runs either, the old one gets its place back.
-const follow = `while kill -0 "$1" 2>/dev/null; do sleep 0.2; done
-/usr/bin/open "$2"
-for i in $(seq 40); do sleep 1; [ -d "$3" ] || exit 0; done
-ps -axo comm= | grep -Fxq "$2/Contents/MacOS/Rah" && exit 0
-mv "$2" "$3/new.app" && mv "$3/Rah.app" "$2" && /usr/bin/open "$2"
-rm -rf "$3"`
+// follow outlives this program. It waits for its end and opens the new version, which throws the old one away once it has run for a while
+// (proven). Where the new one ends before that, or never shows, the old one gets its place back and is opened again. It then finds the new
+// one lying where it lay itself, see leftBehind.
+const follow = `app=$2 old=$3 seen=
+runs() { ps -axo comm= | grep -Fxq "$app/Contents/MacOS/Rah"; }
+while kill -0 "$1" 2>/dev/null; do sleep 0.2; done
+/usr/bin/open "$app"
+for i in $(seq 40); do
+	sleep 1
+	[ -d "$old" ] || exit 0
+	if runs; then seen=1; elif [ "$seen" ] || [ $i -gt 15 ]; then break; fi
+done
+runs && exit 0
+mv "$app" "$old/new.app"
+[ -e "$app" ] || { mv "$old/Rah.app" "$app" && /usr/bin/open "$app"; }`
 
 // takePlace exchanges this app for the one in a disk image, in one step: at no moment is there none.
-func takePlace(image string) error {
+func takePlace(image, version string) error {
 	app, err := bundle()
 	if err != nil {
 		return err
@@ -92,13 +104,17 @@ func takePlace(image string) error {
 			os.RemoveAll(beside)
 		}
 	}()
-	next := filepath.Join(beside, "Rah.app")
+	next, mine := filepath.Join(beside, "Rah.app"), filepath.Join(beside, "Rah.dmg")
+	// An image that is open already, after the way by hand, cannot be opened at another place. A copy of it can.
+	if _, err := run("/bin/cp", "-c", image, mine); err != nil {
+		return err
+	}
 	disk, err := os.MkdirTemp("", "rah-")
 	if err != nil {
 		return err
 	}
 	defer os.Remove(disk)
-	if _, err := run("/usr/bin/hdiutil", "attach", "-quiet", "-nobrowse", "-readonly", "-mountpoint", disk, image); err != nil {
+	if _, err := run("/usr/bin/hdiutil", "attach", "-quiet", "-nobrowse", "-readonly", "-mountpoint", disk, mine); err != nil {
 		return err
 	}
 	_, err = run("/usr/bin/ditto", filepath.Join(disk, "Rah.app"), next)
@@ -108,19 +124,24 @@ func takePlace(image string) error {
 	if err != nil {
 		return err
 	}
+	os.Remove(mine)
 	// It has to run on this Mac before it takes the place of one that does. Whoever has only this way past the filter could not fetch another.
+	unfit := func(why error) error {
+		note("update: %s does not run here: %v", version, why)
+		return errUnfit("Rah " + version + " does not run on this Mac, so this one stays")
+	}
 	if _, err := run("/usr/bin/codesign", "--verify", "--deep", "--strict", next); err != nil {
-		return err
+		return unfit(err)
 	}
 	needs, err := run("/usr/bin/plutil", "-extract", "LSMinimumSystemVersion", "raw", "-o", "-", filepath.Join(next, "Contents/Info.plist"))
 	if err != nil {
 		return err
 	}
-	if has, err := run("/usr/bin/sw_vers", "-productVersion"); err != nil || newer(needs, has) {
-		return fmt.Errorf("it needs macOS %s, this is %s", needs, has)
+	if has, err := run("/usr/bin/sw_vers", "-productVersion"); err == nil && newer(needs, has) {
+		return errUnfit("Rah " + version + " needs macOS " + needs + ". This Mac has " + has)
 	}
-	if said, err := run(filepath.Join(next, "Contents/MacOS/Rah"), "operator", "2.144.0.1"); err != nil || said != "Irancell" {
-		return fmt.Errorf("it does not run here: %v %s", err, said)
+	if said, err := exec.CommandContext(ctx, filepath.Join(next, "Contents/MacOS/Rah"), "version").Output(); err != nil || string(bytes.TrimSpace(said)) != version {
+		return unfit(fmt.Errorf("%v, it says %q", err, said))
 	}
 	if err := unix.RenamexNp(next, app, unix.RENAME_SWAP); err != nil {
 		return err
@@ -135,16 +156,18 @@ func takePlace(image string) error {
 	return nil
 }
 
-// tookPlace throws away the version before this one. That it is gone tells the shell that this one runs.
-func tookPlace() {
+// leftBehind finds where an update has put the version before this one. back is a newer one that had to make way again, because it did not
+// stay open.
+func leftBehind() (folders []string, back string) {
 	app, err := bundle()
 	if err != nil {
 		return
 	}
-	old, _ := filepath.Glob(filepath.Join(filepath.Dir(app), besideOld+"*"))
-	for _, d := range old {
-		if err := os.RemoveAll(d); err != nil {
-			note("update: the version before is still there: %v", err)
+	folders, _ = filepath.Glob(filepath.Join(filepath.Dir(app), besideOld+"*"))
+	for _, d := range folders {
+		if v, err := exec.Command("/usr/bin/plutil", "-extract", "CFBundleShortVersionString", "raw", "-o", "-", filepath.Join(d, "new.app/Contents/Info.plist")).Output(); err == nil {
+			back = string(bytes.TrimSpace(v))
 		}
 	}
+	return
 }

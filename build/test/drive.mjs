@@ -1,11 +1,12 @@
 // Drives the installed app through its own window, over the browser debugging port, and checks what the computer does.
-import { execFileSync, spawnSync } from "node:child_process";
+import { execFile, execFileSync, spawnSync } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
 import { copyFileSync, readFileSync, writeFileSync, existsSync, rmSync } from "node:fs";
 import { github } from "./github.mjs";
 const dir = process.argv[2], out = [];
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 const ps = c => { const r = spawnSync("powershell", ["-NoProfile", "-Command", c], { encoding: "utf8" }); return (r.stdout + r.stderr).trim(); };
+const later = c => new Promise(r => execFile("powershell", ["-NoProfile", "-Command", c], (e, a, b) => r((a + b).trim()))); // where this program has to go on answering meanwhile
 const curl = (...a) => { const r = spawnSync("curl.exe", ["-s", "-m", "15", ...a], { encoding: "utf8" }); return r.stdout.trim(); };
 const log = () => existsSync(`${dir}/farend.log`) ? readFileSync(`${dir}/farend.log`, "utf8") : "";
 let failed = 0;
@@ -25,7 +26,7 @@ async function attach() {
 const send = (method, params = {}) => new Promise(r => { wait.set(++id, r); ws.send(JSON.stringify({ id, method, params })); });
 const js = async e => (await send("Runtime.evaluate", { expression: e, awaitPromise: true, returnByValue: true })).result?.value;
 const shot = async n => { const r = await send("Page.captureScreenshot", { format: "png" }); if (r.data) writeFileSync(`${dir}/${n}.png`, Buffer.from(r.data, "base64")); };
-const screen = n => ps(`Add-Type -AssemblyName System.Windows.Forms,System.Drawing; $b=[System.Windows.Forms.Screen]::PrimaryScreen.Bounds; $i=New-Object System.Drawing.Bitmap $b.Width,$b.Height; [System.Drawing.Graphics]::FromImage($i).CopyFromScreen($b.Location,[System.Drawing.Point]::Empty,$b.Size); $i.Save('${dir}\\${n}.png')`);
+const picture = n => `Add-Type -AssemblyName System.Windows.Forms,System.Drawing; $b=[System.Windows.Forms.Screen]::PrimaryScreen.Bounds; $i=New-Object System.Drawing.Bitmap $b.Width,$b.Height; [System.Drawing.Graphics]::FromImage($i).CopyFromScreen($b.Location,[System.Drawing.Point]::Empty,$b.Size); $i.Save('${dir}\\${n}.png')`, screen = n => ps(picture(n));
 const state = () => js(`fetch("/api/state").then(r=>r.json())`);
 const until = async (f, secs) => { for (let i = 0; i < secs * 2; i++) { const s = await state(); if (s && f(s)) return s; await sleep(500); } return null; };
 const ask = q => js(`fetch("/api/do",{method:"POST",headers:{"X-Rah":"1","Content-Type":"application/json"},body:JSON.stringify(${JSON.stringify(q)})}).then(r=>r.json())`);
@@ -39,7 +40,7 @@ const mouse = (x, y, how) => ps(`Add-Type -Name U -Namespace W -MemberDefinition
   [void][W.U]::SetCursorPos($x, $y); Start-Sleep -Milliseconds 300
   if ('${how}' -eq 'drag') { b 2; foreach ($i in 1..10) { [void][W.U]::SetCursorPos($x + 9 * $i, $y + 6 * $i); Start-Sleep -Milliseconds 40 }; b 4 } else { foreach ($i in 1..[int]'${how}') { b 2; b 4 } }
   Start-Sleep -Milliseconds 700; [void][W.U]::GetWindowRect($h, $b); "$($b[0] - $a[0]) $($b[1] - $a[1]) $($b[2] - $b[0] - $a[2] + $a[0]) $($b[3] - $b[1] - $a[3] + $a[1])"`);
-const card = () => ps("(Get-NetAdapter -Name Rah -ErrorAction SilentlyContinue).Status");
+const cardIs = "(Get-NetAdapter -Name Rah -ErrorAction SilentlyContinue).Status", card = () => ps(cardIs);
 const rahlog = () => existsSync(`${process.env.APPDATA}/Rah/rah.log`) ? readFileSync(`${process.env.APPDATA}/Rah/rah.log`, "utf8") : "";
 
 // A second person who is signed in, with an account made for this. Their program lets a connection fail in the tunnel, over the
@@ -103,6 +104,14 @@ try {
   const ends = await js(`(async () => { const t = q => document.querySelector(q).textContent, shown = async q => { const u = getComputedStyle(document.querySelector(q)).backgroundImage.slice(5, -2), i = new Image(); i.src = u; try { await i.decode(); return i.naturalWidth > 0; } catch { return false; } }; return [t("#hereip"), t("#hereland"), await shown("#hereflag"), t("#thereip"), t("#thereland"), await shown("#thereflag"), t("#leaktext")]; })()`);
   check("the first page shows both ends with address, country and flag", /^\d+\.\d+/.test(ends[0]) && !!ends[1] && ends[2] && ends[3] === ends[0] && ends[4] === ends[1] && ends[5], ends.map((e, i) => i % 3 ? e : "<address>").join(", "));
   check("no DNS leak: the names are asked for at the far end", s?.leak?.state === "none" && s.leak.by.includes("Cloudflare") && ends[6] === "No DNS leak", JSON.stringify(s?.leak));
+  // What sites see of it, behind one of the addresses. They see the far end, which is this computer, so all of them see its own.
+  await press("#thereend"); await sleep(300);
+  await js(`(() => { const i = document.querySelector("#seeadd"); i.value = "https://WWW.Wikipedia.org/wiki/Iran"; i.dispatchEvent(new Event("input")); document.querySelector("#seeform").requestSubmit(); })()`);
+  await until(s => s.sites[0].site === "wikipedia.org", 5); await press("#dosee"); await sleep(500);
+  const met = (await until(s => s.sites.every(x => x.state && x.state !== "asking"), 60))?.sites ?? [], say = met.filter(x => x.state === "said"); await sleep(300); await shot("2-sites");
+  check("a site added by its address is checked with the others", met.length === 9 && met[0].site === "wikipedia.org", met.map(x => `${x.name} ${x.state} ${x.way}${x.why ? " " + x.why : ""}`).join(", "));
+  check("those that can say what they see, and it is where the tunnel comes out", say.length > 0 && say.filter(x => x.way === "tunnel").every(x => x.ip === s.there.ip || x.ip.includes(":")), say.map(x => `${x.name} ${x.country} ${x.owner}`).join(", "));
+  await ask({ do: "removesite", key: "wikipedia.org" }); await press("#back"); await sleep(300);
   const lineDNS = s?.ownDns?.[0];
   check("other programs cannot ask the line's own name server past it", !/\d+\.\d+/.test(ps(`(Resolve-DnsName www.wikipedia.org -Type A -Server ${lineDNS} -DnsOnly -QuickTimeout -ErrorAction SilentlyContinue).IPAddress`)));
   check("virtual network card is up", card() === "Up", card());
@@ -305,7 +314,7 @@ try {
   // An update to a version that is not out. The installed program makes way for a copy that asks this computer instead of GitHub, which the
   // released one cannot be told to. What it is offered is this run's own installer: at the end the real program has to be back.
   const exe = "C:/Program Files/Rah/Rah.exe", sum = () => { try { return createHash("sha256").update(readFileSync(exe)).digest("hex"); } catch { return ""; } };
-  const mine = () => ps("(Get-Process Rah -ErrorAction SilentlyContinue | Where-Object SessionId -ne 0).Id"), real = sum(), site = await github(`${dir}/Rah-Setup.exe`, "99.0.0", process.env.LAN, 9444);
+  const who = "(Get-Process Rah -ErrorAction SilentlyContinue | Where-Object SessionId -ne 0).Id", mine = () => ps(who), real = sum(), site = await github(`${dir}/Rah-Setup.exe`, "99.0.0", process.env.LAN, 9444);
   ps("Stop-Service RahHelper"); await sleep(2000); copyFileSync(`${dir}/asks-here.exe`, exe); ps("Start-Service RahHelper"); await sleep(1500);
   start(); await sleep(2000); await attach(); await until(s => s.network, 40);
   if (!(await state()).want) await press("#main");
@@ -317,9 +326,10 @@ try {
   check("a newer version is offered, with its size and what is new", got[0] === "Update" && /MB\. Then Rah closes/.test(got[1]) && got[2] === "New: all of it.", got.join(" | "));
   const old = mine(); await press("#upgo"); await sleep(1100); await shot("7-loading"); // from here on nobody clicks, and the window can be gone at any moment
   let down = 0, again = 0;
-  for (const t0 = Date.now(); Date.now() - t0 < 150000 && !again;) {
-    if (!down && !mine().split(/\s+/).includes(old)) { down = Date.now(); screen("7-installer"); }
-    if (down && sum() === real && card() === "Up") again = Date.now();
+  for (const t0 = Date.now(); Date.now() - t0 < 240000 && !again;) {
+    if (!down && !(await later(who)).split(/\s+/).includes(old)) { down = Date.now(); await later(picture("7-installer")); }
+    if (down && sum() === real && await later(cardIs) === "Up") again = Date.now();
+    await sleep(200);
   }
   const parts = site.asked.filter(q => q.includes("/download/"));
   check("the download goes on where it broke off", parts.length === 2 && / bytes=[1-9]/.test(parts[1]), parts.map(q => q.split(" ")[1]).join(", "));
@@ -327,7 +337,15 @@ try {
   check("which is open again, and connected as before", !!again, down && again ? `offline for about ${Math.round((again - down) / 1000)} s` : `app ${old}, now ${mine() || "none"}, card ${card()}`);
   await sleep(4000); screen("7-again");
   check("and nothing of the installer is left on the screen", ps("(Get-Process Rah-Setup -ErrorAction SilentlyContinue).Id") === "");
-  check("and the helper is back", /Running/.test(ps("(Get-Service RahHelper).Status")));
+  check("and the helper is back", !!again && /Running/.test(ps("(Get-Service RahHelper).Status")));
+
+  // Between the check of the installer and its start Rah holds the file like this (engine/update_windows.go). Nobody may exchange a folder above it.
+  const held = ps(`$d = Join-Path $env:TEMP 'rah-held'; New-Item -ItemType Directory "$d\\a\\b" -Force | Out-Null; 'x' > "$d\\a\\b\\c"; $f = [IO.File]::Open("$d\\a\\b\\c", 'Open', 'Read', 'Read'); try { Rename-Item "$d\\a" away -ErrorAction Stop; 'moved' } catch { 'held' }; $f.Close(); try { Rename-Item "$d\\a" away -ErrorAction Stop; 'moved' } catch { 'held' }; Remove-Item $d -Recurse -Force`);
+  check("the folders above a file that is held stay where they are", /^held\s+moved$/.test(held), held);
+
+  // A new version that does not start here: another program of Windows in its place.
+  const now = mine(), end = ps(`(Start-Process '${dir}/Rah-bad.exe' -ArgumentList '/S' -Wait -PassThru).ExitCode`);
+  check("a version that does not start here changes nothing", end === "2" && now && mine() === now && sum() === real && card() === "Up" && !existsSync("C:/Program Files/Rah/Rah-new.exe"), `exit ${end}, app ${now}, now ${mine()}, card ${card()}`);
   writeFileSync(`${dir}/rah-update.log`, rahlog().split("\n").slice(-60).join("\n")); site.close();
   ps("Stop-Process -Name Rah-Setup -Force -ErrorAction SilentlyContinue; Get-Process Rah -ErrorAction SilentlyContinue | Where-Object SessionId -ne 0 | Stop-Process -Force");
 } catch (e) { check("the test itself ran to the end", false, e.stack); }

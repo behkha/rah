@@ -1,6 +1,9 @@
 package engine
 
 import (
+	"net"
+	"slices"
+
 	"golang.zx2c4.com/wireguard/windows/tunnel/winipcfg"
 )
 
@@ -25,4 +28,14 @@ func ownNameServers(line Line) (out []string) {
 		}
 	}
 	return out
+}
+
+// asksRah says whether the system asks Rah for names: whether the virtual card has its address. The core keeps programs from asking on any
+// other card.
+func asksRah() bool {
+	card, err := net.InterfaceByName(tunName)
+	if err != nil {
+		return false
+	}
+	return slices.Contains(ownNameServers(Line{Index: card.Index}), tunDNS)
 }

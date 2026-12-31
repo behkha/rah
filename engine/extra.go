@@ -400,12 +400,12 @@ func (a *App) askEnd(way, route string, port int) {
 }
 
 // sideLeak says who hears the names of what goes through an extra tunnel. Its sites are asked for inside it, whatever server the person
-// has chosen for the rest. An app's names are looked up by the system, as everybody's are.
+// has chosen for the rest. The names an app asks for, and those that lead to an address with a rule, are looked up as everybody's are.
 func sideLeak(all *Leak, rules []Rule, way string) string {
 	switch {
 	case all == nil:
 		return ""
-	case all.State == LeakChosen && !slices.ContainsFunc(rules, func(r Rule) bool { return r.Way == way && r.Kind == RuleApp }):
+	case all.State == LeakChosen && !slices.ContainsFunc(rules, func(r Rule) bool { return r.Way == way && r.Kind != RuleSite }):
 		return LeakNone
 	}
 	return all.State

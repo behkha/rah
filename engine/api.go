@@ -28,6 +28,7 @@ type View struct {
 	Here     *Place     `json:"here"`   // the address of the line
 	There    *Place     `json:"there"`  // the one the running connection comes from
 	Leak     *Leak      `json:"leak"`   // who hears the names meanwhile
+	Sites    []Seen     `json:"sites"`  // what sites see, for those on the person's list
 	Network  *NetView   `json:"network"`
 	Now      *NowView   `json:"now"`
 	Find     *Progress  `json:"find"`
@@ -148,6 +149,7 @@ func (a *App) State() View {
 	}
 	a.store.read(func(d *data) {
 		v.Whole, v.Mode = !d.Browsers, d.mode()
+		v.Sites = a.views(d.sites())
 		door := d.door()
 		v.Door = DoorView{HTTP: door.HTTP, IP: first(door.at(a.line).IP, home), Port: door.Port, Locked: door.User != "", Shared: door.Share}
 		v.Iran, v.Rest, v.Move, v.DNS, v.Look = d.IranDirect, d.RestDirect, !d.Stay, d.DNS, !d.NoLook
@@ -316,7 +318,7 @@ func (a *App) Do(ctx context.Context, q Ask) (r Answer) {
 		about = fmt.Sprintf(" with %d configs", len(q.Keys))
 	}
 	switch q.Do {
-	case "mode", "setdoor", "iran", "rest", "lend", "borrow", "move", "find", "stopfind", "all", "ping", "endping", "add", "remove", "removesub", "use", "best", "dns", "forget", "updates", "look", "update", "stopfetch":
+	case "mode", "setdoor", "iran", "rest", "lend", "borrow", "move", "find", "stopfind", "all", "ping", "endping", "add", "remove", "removesub", "use", "best", "dns", "forget", "updates", "look", "update", "stopfetch", "see", "addsites", "removesite":
 		note("asked for %s%s", q.Do, about)
 	}
 	switch q.Do {
@@ -387,6 +389,14 @@ func (a *App) Do(ctx context.Context, q Ask) (r Answer) {
 		}
 	case "ownnames":
 		a.lookAtNames()
+	case "see":
+		if err := a.See(); err != nil {
+			return fail(err)
+		}
+	case "addsites":
+		return a.AddSites(q.Text)
+	case "removesite":
+		a.RemoveSite(q.Key)
 	case "outside": // the window is looked at, or the person asks to check again
 		a.LookOutside(q.On)
 	case "iran":
@@ -792,13 +802,16 @@ func (a *App) fetchSub(ctx context.Context, u string) (out []string, name string
 }
 
 // web is a client for sites outside: through the running connection when there is one, else past the filter on the line.
-func (a *App) web(limit time.Duration) (*http.Client, error) {
+func (a *App) web(limit time.Duration) (*http.Client, error) { return a.webBy(limit, false) }
+
+// webBy keeps to the line when line says so.
+func (a *App) webBy(limit time.Duration, line bool) (*http.Client, error) {
 	a.mu.Lock()
 	on, plain, port := a.phase == On, a.plain, a.port
 	a.mu.Unlock()
 	var c *http.Client
 	switch {
-	case on:
+	case on && !line:
 		c = throughPort(port, limit)
 	case plain != nil:
 		c = httpClient(plain.Dial, true, limit)

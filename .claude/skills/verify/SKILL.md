@@ -15,6 +15,7 @@ Pick the checks the change can break, cheapest first. A pass holds only for the 
 | `measure.go`, `search.go`, `setup.go`, `outbound.go`, `header.go`, `link.go`, `scan.go` | 2 |
 | `app.go`, `keep.go`, `door*.go`, `find.go`, `ping.go`, `config.go`, `api.go`, `store.go`, `log.go`, `rules.go`, `extra.go` | 3 |
 | `outside.go`, `operator.go` | "Who hears the names" in 2, then 3 |
+| `sites.go` | "What sites see" in 4 |
 | `ui/` | 4 |
 | `update*.go`, `build/rah.nsi` | "An update" in 4, then 6 |
 | `live.go`, `door*.go`, `udp.go`, `names*`, `helper*`, `sysproxy*`, `line*`, `update_*`, `rules.go`, `extra.go`, `owner*`, `main.go`, `build/` | 5 on the Mac, 6 on Windows |
@@ -75,6 +76,7 @@ Data races are counted in all; the known ones are all inside xray-core.
 go build -tags lab -o /tmp/farend ./cmd/farend && mkdir -p /tmp/far && /tmp/farend /tmp/far &
 python3 build/test/flows.py /tmp/far/configs.txt
 ```
+- A half that ends with a traceback leaves its server on port 8873 or 8874, and the next run talks to that one. End it first.
 
 ## 4. The window
 ```bash
@@ -82,7 +84,7 @@ go build -o /tmp/rah-dev . && mkdir -p /tmp/rah-data && RAH_DATA=/tmp/rah-data /
 ```
 - Look at `127.0.0.1:8872` in the browser pane at 400 x 620 and compare with `design/options.html` (approved: Colour field,
   Quiet), one state after another.
-- Then `build/test/pages.swift` (how: at its top). It measures every page in the Mac's own web engine, which lays some
+- Then `build/test/pages.swift` (how: at its top; `RAH_PORT` when 8872 is taken). It measures every page in the Mac's own web engine, which lays some
   things out differently: 26 px of a page were once off the window there and nowhere else.
 - For full pages copy the owner's `state.json` into that folder and delete it afterwards: it holds the links.
 - The two ends on the first page take the room that is left, see `fit` in `app.js`. After a change there look at a long operator's name, with
@@ -91,14 +93,27 @@ go build -o /tmp/rah-dev . && mkdir -p /tmp/rah-data && RAH_DATA=/tmp/rah-data /
   which tabs and groups there are, and which of them are open, depends on it. With ten subscriptions, too, one of them with a
   long name and one that has not loaded: the open tab is always in view, and the arrow shows all.
 
+### What sites see
+Click an address on the first page, then Check, in each of these states, on a line in Iran:
+- Connected: the Iranian sites see the own address, all others the server's. What a row "Sees" is what `https://<site>/cdn-cgi/trace` shows in
+  a browser that is covered. A name that does not exist leads nowhere.
+- With a rule for one of them: past the tunnel it sees the own address, blocked nothing. Every change marks the results as old.
+- Not connected: all see the own address, or the one of another VPN that is on.
+- With a name server that carries blocked sites itself, as some in Iran do, past the tunnel or not connected: `google.com` and
+  `github.com` are led to its owner, and sites that say what they see name an address that is neither the own one nor the server's.
+
 ### An update
 ```bash
 node build/test/update.mjs
 ```
-A minute, beside the installed app and in a folder of its own: a copy of Rah asks a pretend GitHub (`build/test/github.mjs`), loads what it
-offers over a line that breaks off, and gives its place to a good version, to none that does not run here, and to one that crashes, which has
-to give it back. GitHub's Mac runs it with the real disk image in /Applications (`real`), its Windows the installer (6). Which GitHub a copy
-asks is decided when it is built (`-X`, `flags` in `github.mjs`); the released one cannot be told to ask elsewhere.
+A minute and a half, beside the installed app and in a folder of its own: a copy of Rah asks a pretend GitHub (`build/test/github.mjs`) and loads
+what it offers over a line that breaks off. A good version gets the place. One that does not run here gets nothing, not even the way by hand.
+One that falls over, at once or after some seconds, gives the place back, and the old one says so. Where the folder cannot be written to, the
+disk image opens, and the next click works all the same. GitHub's Mac runs it with the real disk image in /Applications (`real`), its Windows
+the installer (6), also one whose program does not start. Which GitHub a copy asks is decided when it is built (`-X`, `flags` in
+`github.mjs`); the released one cannot be told to ask elsewhere.
+
+Before it takes over, every new version is asked `Rah version` and has to answer with its number, on both systems. Older copies depend on that.
 
 ### The logo
 `go run ./cmd/icons` writes every icon file, on any system. Then `go run github.com/tc-hib/go-winres@latest make --arch amd64`,
@@ -148,9 +163,9 @@ A raised `helperVersion` makes the app ask for the Mac's password once: the owne
 
 ## 6. Windows
 Push. `.github/workflows/windows.yml` builds the installer on a real Windows machine, installs it, and
-`build/test/drive.mjs` works its window: operators by address, helper, connect, both ends and the leak check, names, UDP, a second person signed in, search, what is blocked, ping,
+`build/test/drive.mjs` works its window: operators by address, helper, connect, both ends and the leak check, what sites see, names, UDP, a second person signed in, search, what is blocked, ping,
 finding a config, a search over some configs, DNS, an extra tunnel, crash, resume, many subscriptions, browsers only, another program in the
-helper's place, an update from the click to the connection after it, uninstall.
+helper's place, an update from the click to the connection after it, one that does not start, uninstall.
 ```bash
 gh run watch -R behkha/rah --exit-status $(gh run list -R behkha/rah -L1 --json databaseId -q '.[0].databaseId')
 gh run download -R behkha/rah -n report -D /tmp/rah-report

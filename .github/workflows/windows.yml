@@ -59,6 +59,9 @@ jobs:
           # A copy that asks this computer for updates, see build/test/github.mjs
           export LAN=$(sed -n 's/^far end ready on \([0-9.]*\).*/\1/p' try/farend.out)
           go build -tags production -trimpath -ldflags="-s -w -H windowsgui $(node -e "import('./build/test/github.mjs').then(g => console.log(g.flags(process.argv[1], 9444)))" "$LAN")" -o try/asks-here.exe .
+          # And an installer whose program does not start
+          mkdir bad && cp dist/windows/wintun* bad/ && cp /c/Windows/System32/where.exe bad/Rah.exe
+          "/c/Program Files (x86)/NSIS/makensis.exe" //V2 "//DFROM=$(cygpath -w "$PWD/bad")" "//DTO=$(cygpath -w "$PWD/try/Rah-bad.exe")" build/rah.nsi
           cp dist/Rah-Setup.exe try/ && (cd try && powershell -Command "Start-Process .\\Rah-Setup.exe -ArgumentList '/S' -Wait")
           node build/test/drive.mjs "$(cygpath -m "$PWD/try")"
       - uses: actions/upload-artifact@v4

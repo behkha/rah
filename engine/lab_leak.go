@@ -65,6 +65,7 @@ func LabLeak(text string) {
 				l := w.s.leak(ctx, id, out, w.ask)
 				fmt.Printf("%-20s %-8s %v  %.1f s\n", w.how, l.State, l.By, time.Since(t0).Seconds())
 			}
+			fmt.Printf("%-20s %v\n", "the system asks Rah", asksRah())
 			own := whole
 			own.DNS = []NameServer{{Addr: "192.0.2.53", Direct: true}}
 			fmt.Printf("%-20s %-8s\n", "own server", own.leak(ctx, id, out, systemNames).State)

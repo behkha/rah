@@ -86,7 +86,7 @@ function home() {
   const note = S.note
     ?? (stuck ? { kind: "warn", text: `${stuck.name} ${stuck.configs.length ? "finds no way through here." : "has no configs left."}`, ...(stuck.configs.length ? { label: "Use the main tunnel", do: "borrow" } : { label: "Choose configs", do: "tunnel" }), key: stuck.way, fixed: true } : null)
     ?? (S.phase === "on" && S.mode === "vpn" && S.covers === "browsers" ? { kind: "warn", text: "Only browsers and similar apps are covered.", label: "Cover everything", do: "vpn", fixed: true } : null)
-    ?? (S.phase === "on" && S.leak?.state === "leak" && !S.other ? { kind: "warn", text: `${S.network?.name ?? "Your operator"} sees which sites you open.`, label: "Connect again", do: "retry", fixed: true } : null)
+    ?? (S.phase === "on" && S.leak?.state === "leak" && !S.other ? { kind: "warn", text: `${/^as\d/.test(S.network?.key) ? S.network.name : "Your operator"} sees which sites you open.`, label: "Connect again", do: "retry", fixed: true } : null)
     ?? (S.phase === "on" && S.covers === "whole" && S.other ? { kind: "warn", text: `${S.other} is on as well. Turn it off, or the two get in each other’s way.`, fixed: true } : null)
     ?? (waits ? { kind: "", text: "Connects by itself when the line is back.", label: "Don’t", do: "disconnect", fixed: true } : null);
   $("note").hidden = !note; $("foot").hidden = !!note || none;
@@ -109,31 +109,35 @@ function home() {
   fit();
 }
 // Where the line is, and where the connection comes out. Between them stands who hears the names it asks for.
-const lands = new Intl.DisplayNames(["en"], { type: "region" });
-const land = code => { try { const n = lands.of(code); return n === code ? "" : n; } catch { return ""; } }; // Cloudflare has codes of its own for those it cannot place
-const leaks = { asking: ["dots", "Checking DNS"], none: ["ok", "No DNS leak"], leak: ["warn", "DNS leak"], chosen: ["eye", "DNS skips the tunnel"], unknown: ["dots", "DNS not checked"] };
+const [lands, shortLands] = ["long", "short"].map(style => new Intl.DisplayNames(["en"], { type: "region", style }));
+const land = (code, how = lands) => { try { return lands.of(code) === code ? "" : how.of(code); } catch { return ""; } }; // Cloudflare has codes of its own for those it cannot place
+const leaks = { asking: ["dots", "Checking DNS"], none: ["ok", "No DNS leak"], leak: ["warn", "DNS leak"], chosen: ["eye", "DNS skips the tunnel"], aside: ["eye", "DNS goes past Rah"], unknown: ["dots", "DNS not checked"] };
 const leakSaid = () => { const [ic, words] = leaks[S.leak.state]; return [ic, S.leak.state === "none" && S.covers === "browsers" ? `${words} in browsers` : words]; };
 function route(on) {
   const l = on ? S.leak : null;
   const end = (id, p) => {
     const name = land(p?.country), f = $(`${id}flag`);
-    text(`${id}ip`, p?.ip ?? ""); text(`${id}land`, name);
+    text(`${id}ip`, p?.ip ?? ""); text(`${id}land`, name); $(`${id}end`).disabled = !p;
     f.classList.toggle("none", !name); f.style.backgroundImage = name ? `url(flags/${p.country.toLowerCase()}.svg)` : "";
   };
   $("route").hidden = !S.here;
+  $("hereend").classList.toggle("now", !on); $("thereend").classList.toggle("now", on); // the one that sites see at the moment has the arrow to the page about it
   end("here", S.here); end("there", on ? S.there : null);
   $("leak").hidden = $("dots2").hidden = !l;
   if (l) { const [ic, words] = leakSaid(); use("leakicon", ic); text("leaktext", words); $("leak").classList.toggle("bad", l.state === "leak"); }
 }
 $("leak").onclick = () => toDns();
+$("hereend").onclick = $("thereend").onclick = () => go("sees");
 // A search, extra tunnels, a note and a long name all want room. The two ends take what is left: both, only the one that counts now, or
 // none. A single tunnel's field gives way before that.
 function fit() {
-  const home = $("home"), f = $("field");
+  const home = $("home"), f = $("field"), at = $("tiles").querySelector(".ip");
+  if (at) at.hidden = false;
   for (const [end, low] of [["", 0], ["", 1], ["small", 0], ["small", 1], ["away", 0], ["away", 1]]) {
     $("route").className = `route ${end}`; $("tiles").classList.toggle("low", !!low);
-    if (home.scrollHeight <= home.clientHeight && f.scrollHeight <= f.clientHeight) return;
+    if (home.scrollHeight <= home.clientHeight && f.scrollHeight <= f.clientHeight) break;
   }
+  if (at) at.hidden = [...at.parentNode.children].some(e => e.scrollWidth > e.clientWidth); // the country and the names' mark come first
 }
 function fact(id, value, unit) {
   const want = value ? `${value} ${unit}` : "–";
@@ -146,7 +150,7 @@ $("find").onclick = () => S.find ? act("stopfind") : toChoose();
 $("fewer").onclick = () => toChoose();
 $("noteoff").onclick = () => act("dismiss");
 $("noteact").onclick = e => { const { do: d, key } = e.currentTarget.dataset; d === "add" ? go("add") : d === "tunnel" ? toTunnel(S.tunnels.find(t => t.way === key)) : d === "vpn" ? act("mode", { text: "vpn" }) : d === "door" ? toDoor() : act(d, { key }); };
-$("toconfigs").onclick = () => { bySub = false; tab = shown = ""; seek(""); go("configs"); };
+$("toconfigs").onclick = () => { bySub = false; seek(""); tab = shown = ""; go("configs"); };
 $("tophone").onclick = () => phone(S.now.config, S.now.name);
 
 // ---- groups: the same configs, sorted by where they came from, where they lead or what they are ----
@@ -195,7 +199,7 @@ function tally(list) { // for the head of a group that is folded up
 // By its name, country, type or subscription, in every tab. Each word has to be somewhere. Letters count without their marks, and the
 // Arabic forms of ی and ک as the Persian ones, because keyboards give either.
 let query = "", before = ""; // the tab that was open before
-const flat = t => [...t].map(ch => ({ "ي": "ی", "ى": "ی", "ك": "ک" })[ch] ?? (/[٠-٩۰-۹]/.test(ch) ? String(ch.codePointAt(0) & 15) : ch.normalize("NFD")[0].toLowerCase()));
+const flat = t => [...t].map(ch => ({ "ي": "ی", "ى": "ی", "ك": "ک" })[ch] ?? (/[٠-٩۰-۹]/.test(ch) ? String(ch.codePointAt(0) & 15) : [...ch.normalize("NFD")][0].toLowerCase()));
 const wanted = () => flat(query).join("").split(/\s+/).filter(Boolean);
 function seek(t) {
   if (!query && t) { before = tab; tab = "all"; } else if (query && !t) tab = before;
@@ -253,7 +257,7 @@ function configs() {
     if (n > 1) { const b = button("sbtn", `Find the best of these${query ? ` ${n}` : ""}`, () => act("find", { keys: keys(open.list) })); b.disabled = !!S.find || !online(); acts.push(b); } // it stays, so that "Remove" does not change its place
     if (sub) acts.push(button("sbtn" + (sure === sub.key ? " er sure" : ""), sure !== sub.key ? "Remove" : n === 1 ? "Remove 1 config?" : n ? `Remove ${n} configs?` : "Remove it?", e => removeSub(open, list, e)));
   }
-  keep(box, () => box.replaceChildren(...(acts.length ? [el("div", "acts", ...acts)] : []), ...(n ? rows(open.list, `${query ? "found" : "silent"} ${open.key}`) : [el("p", "how", query ? `Nothing found for “${query.trim()}”` : sub?.links ? "No configs of its own" : "Not loaded yet")])));
+  keep(box, () => box.replaceChildren(...(acts.length ? [el("div", "acts", ...acts)] : []), ...(n ? rows(open.list, `${query ? `found ${wanted().join(" ")}` : "silent"} ${open.key}`) : [el("p", "how", query ? `Nothing found for “${query.trim()}”` : sub?.links ? "No configs of its own" : "Not loaded yet")])));
   const busy = all.some(c => c.pinging);
   $("configs").classList.toggle("pinged", busy || all.some(c => c.ping));
   $("ping").hidden = !canPing || !n; text("ping", busy ? "Stop ping" : "Ping"); $("ping").dataset.do = busy ? "endping" : "ping";
@@ -492,8 +496,9 @@ function settings() {
     toggle("Iranian sites skip the tunnel", S.iran, on => act("iran", { on })),
     link("Apps and sites", [many(S.tunnels.length, "tunnel"), many(S.rules.length, "rule")].filter(Boolean).join(", ") || "No rules", () => go("rules")),
     ...(S.tunnels.length ? [toggle("If a tunnel fails, use the main one", S.lend, on => act("lend", { on }))] : []),
-    ...(S.subs.length ? [link("Subscriptions", S.subs.length, () => { bySub = true; tab = shown = ""; seek(""); go("configs"); })] : []),
+    ...(S.subs.length ? [link("Subscriptions", S.subs.length, () => { bySub = true; seek(""); tab = shown = ""; go("configs"); })] : []),
     ...(S.mode === "vpn" ? [link("DNS", dnsName(S.dns), toDns)] : []),
+    link("What sites see", "", () => go("sees")),
     toggle("Move to a better config by itself", S.move, on => act("move", { on })),
     toggle("Open when the computer starts", S.login, on => call("/api/login", { on }).then(refresh)))];
   if (S.networks.length) out.push(block("Networks", ...S.networks.map(n => {
@@ -614,17 +619,66 @@ function tiles() {
   if (box.children.length !== n) box.replaceChildren(...list.map(() => { const b = el("button"); b.append(el("span", "t"), el("span", "u")); return b; }));
   list.forEach((t, i) => {
     const b = box.children[i], [cls, ic, words] = { on: ["on", "ok", t.config ?? "Connected"], trying: ["try", "dots", "Connecting"], waiting: ["down", "warn", "No way through"], main: ["try", "ok", "Uses the main tunnel"], off: ["", "off", "Not connected"] }[t.state];
-    const from = t.state === "on" && t.there ? land(t.there.country) : "", dns = t.state === "on" && leaks[t.leak], bad = t.leak === "leak"; // its country takes the place of the config's name once it is known
+    const from = t.state === "on" && t.there ? land(t.there.country, shortLands) : "", dns = t.state === "on" && leaks[t.leak], bad = t.leak === "leak"; // its country takes the place of the config's name once it is known
     b.className = `field ${cls}`; b.style.setProperty("--c", colours[t.way]); b.style.setProperty("--o", "#fff");
     b.onclick = () => { folds.set(`goes ${t.way}`, true); go("rules"); };
     const looks = JSON.stringify([ic, t.name, words, from, t.there?.ip, t.leak, n]); if (b.dataset.v === looks) return;
     b.dataset.v = looks; b.firstChild.textContent = t.name; b.title = t.config ?? "";
     const sign = icon(ic); let first = [sign, el("span", "", words)];
-    if (from) { const f = el("span", "flag"); f.style.backgroundImage = `url(flags/${t.there.country.toLowerCase()}.svg)`; first = [f, ...(bad && n > 1 ? [] : [el("span", "", from)]), ...(n === 1 ? [el("span", "ip", t.there.ip)] : [])]; }
+    if (from) { const f = el("span", "flag"); f.style.backgroundImage = `url(flags/${t.there.country.toLowerCase()}.svg)`; first = [f, el("span", bad && n > 1 ? "unseen" : "", from), ...(n === 1 ? [el("span", "ip", t.there.ip)] : [])]; }
     if (dns) { const m = el("span", `dns${bad ? " bad" : ""}`); m.append(icon(dns[0]), el("span", "", n === 1 || bad ? dns[1] : "DNS")); m.title = dns[1]; first.push(m); }
     b.lastChild.replaceChildren(...first);
   });
 }
+
+// ---- what sites see ----
+// Some sites say it themselves, those "see". For the others it is worked out from the way their traffic takes: they "should see".
+let seeOpen = "";
+const routeName = way => way === "tunnel" ? "the main tunnel" : S.tunnels.find(t => t.way === way)?.name ?? "a tunnel";
+function sight(x) { // the words on the right, those below, and more when it is open
+  const where = x.own ? "your own address" : x.ip || `the address of ${routeName(x.way)}`, whose = x.owner ? `, ${x.owner}` : "";
+  const [right, below] = {
+    asking: ["…", "Asking"], said: [land(x.country), `Sees ${where}${whose}`], should: [land(x.country), `Should see ${where}${whose}`],
+    led: ["Not known", `Your DNS server leads it to ${x.owner}`], blocked: ["Nothing", "It gets nothing from you"], house: ["At home", "It is in your own network"], noname: ["No answer", "This name leads nowhere"],
+  }[x.state] ?? ["", "Not checked yet"];
+  const more = [];
+  if (x.state === "said" || x.state === "should") {
+    if (x.own && x.ip) more.push(`Your own address is ${x.ip}.`);
+    more.push(!x.way ? "Rah is not connected." : x.way !== "direct" ? `Goes through ${routeName(x.way)}.` : { iran: "Skips the tunnel, as Iranian sites do.", rule: "Skips the tunnel by your rule.", rest: "Skips the tunnel, like everything without a rule." }[x.why] ?? "Skips the tunnel.");
+    if (x.other) more.push(x.way && x.way !== "direct" ? `That is not where ${routeName(x.way)} comes out: your server or your DNS server sends it another way.` : "That is not your own address: your DNS server or your operator sends it another way.");
+    more.push(x.state === "said" ? "The site says so itself." : "The site does not say what it sees.");
+  } else if (x.state === "led") more.push(`It answers with an address that is not the site’s own. Whoever is there takes your traffic along, so Rah cannot tell what the site sees.${x.way && S.mode === "vpn" ? " DNS on Automatic ends that." : ""}`);
+  else if (x.state === "blocked") more.push(x.why === "rule" && x.way === "block" ? "Blocked by your rule." : `${routeName(x.way)} finds no way through.`);
+  return [right, below, more.join(" ")];
+}
+function sees() {
+  const list = S.sites ?? [], asking = list.filter(x => x.state === "asking").length, done = list.filter(x => x.state && x.state !== "asking"), old = done.some(x => x.old), own = done.filter(x => x.own).length;
+  const line = x => {
+    const [right, below, more] = sight(x), open = seeOpen === x.site, f = el("span", "flag"), name = x.ip && land(x.country);
+    f.classList.toggle("none", !name); if (name) f.style.backgroundImage = `url(flags/${x.country.toLowerCase()}.svg)`;
+    const b = button("see" + (x.own && x.way && x.way !== "direct" ? " own" : ""), "", () => { seeOpen = open ? "" : x.site; draw(); });
+    b.setAttribute("aria-expanded", open); b.append(f, el("span", "n", x.name), el("span", "", right), el("span", "w", below));
+    return open ? [b, ...(more ? [el("p", "how", more)] : []), el("div", "acts", button("sbtn", "Remove", () => { seeOpen = ""; act("removesite", { key: x.site }); }))] : [b];
+  };
+  // Any page can read these two, whatever way it is reached. A clock that does not fit the country gives the person away.
+  const zone = Intl.DateTimeFormat().resolvedOptions().timeZone, at = (S.phase === "on" ? S.there : S.here)?.country;
+  let odd = false; try { const l = new Intl.Locale("und", { region: at }), zones = l.getTimeZones?.() ?? l.timeZones; odd = !!zones?.length && !zones.includes(zone); } catch { }
+  const tongues = [...new Set(navigator.languages.map(l => new Intl.DisplayNames(["en"], { type: "language" }).of(l.split("-")[0])))].join(", ");
+  const facts = [el("h3", "", "Every site can also read"), el("div", "row", el("span", "", "Your clock"), el("span", `v${odd ? " odd" : ""}`, `${zone.split("/").at(-1).replaceAll("_", " ")}${odd ? `, not ${land(at)}` : ""}`)), el("div", "row", el("span", "", "Your languages"), el("span", "v", tongues))];
+  $("seelist").classList.toggle("old", old);
+  keep($("seelist"), () => $("seelist").replaceChildren(...list.flatMap(line), ...facts));
+  const connecting = S.phase === "connecting"; // what is seen then is about to change
+  text("seesaid", !online() ? "There is no internet at the moment." : connecting ? "Rah is connecting." : asking ? `${done.length} of ${list.length} checked` : old ? "Your connection has changed since." : done.length ? `${own ? own : "None"} of ${done.length} see${own === 1 || !own ? "s" : ""} your own address.` : "");
+  $("dosee").disabled = !!asking || !list.length || !online() || connecting; text("dosee", asking ? "Checking…" : done.length ? "Check again" : list.length ? `Check ${list.length} site${list.length === 1 ? "" : "s"}` : "Check");
+}
+$("dosee").onclick = () => act("see");
+$("seeadd").oninput = e => { $("seego").hidden = !e.target.value.trim(); $("seebad").hidden = true; };
+$("seeform").onsubmit = async e => {
+  e.preventDefault(); const typed = $("seeadd").value.trim(); if (!typed) return;
+  const r = await act("addsites", { text: typed }), [bad] = r.bad ?? [];
+  if (bad) { text("seebad", `${bad.name}: ${bad.reason}`); $("seebad").hidden = false; }
+  if (r.count || !bad) { $("seeadd").value = ""; $("seego").hidden = true; $("seelist").scrollTop = 0; }
+};
 
 // ---- DNS ----
 const servers = [["", "Automatic"], ["system", "This computer’s own"], ["1.1.1.1", "Cloudflare"], ["8.8.8.8", "Google"], ["9.9.9.9", "Quad9"], ["own", "My own"]];
@@ -645,11 +699,11 @@ function dns() {
     if (sub) l.append(el("span", "v", sub));
     l.append(r); return l;
   })));
-  $("dnsown").hidden = dnsPick !== "own";
+  $("dnsown").hidden = dnsPick !== "own" || S.mode !== "vpn";
   $("dnslist").hidden = $("dnssave").hidden = S.mode !== "vpn"; // in the other modes the programs that are covered leave names to Rah
   $("asked").hidden = !S.leak; if (!S.leak) return;
-  const [ic, words] = leakSaid(), r = told(S.leak.state === "leak" ? "er" : "", ic, words), again = button("sbtn", "Check again", () => act("outside", { on: true }));
-  again.disabled = S.leak.state === "asking"; r.append(el("span", "v", again));
+  const [ic, words] = leakSaid(), r = told(S.leak.state === "leak" ? "er" : "", ic, words), asking = S.leak.state === "asking", again = button("sbtn", "Check again", () => { if (!asking) act("outside", { on: true }); });
+  again.ariaDisabled = String(asking); r.append(el("span", "v", again));
   const by = S.leak.by?.length ? el("div", "row", el("span", "", S.leak.state === "none" ? "Answered by" : "Asked at"), el("span", "v", S.leak.by.join(", "))) : null;
   keep($("asked"), () => $("asked").replaceChildren(r, ...(by ? [by] : [])));
 }
@@ -680,7 +734,7 @@ function go(to, clean) {
   if (to === "settings") looked = "";
   document.body.classList.toggle("sub-open", to !== "home");
   if (to === "add") { check(); $("links").focus(); }
-  if (to === "dns") lookAtNames();
+  if (to === "dns") lookAtNames(); if (to === "sees") { seeOpen = ""; $("seebad").hidden = true; }
   if (to === "rules") ruleOpen = ""; if (to === "tunnel" && !tunWay) $("tunname").focus(); if (to === "apps") $("appfind").focus(); if (to === "sites") { checkPlaces(); $("places").focus(); }
   draw();
 }
@@ -689,14 +743,14 @@ $("back").onclick = goBack;
 $("gear").onclick = () => go("settings");
 addEventListener("keydown", e => {
   if (sure && e.repeat) e.preventDefault(); // a key held down asks, but does not answer
-  if (page === "configs" && (e.key === "f" && (e.metaKey || e.ctrlKey) || e.key.length === 1 && e.key !== " " && !e.metaKey && !e.ctrlKey && !e.altKey && !/^(INPUT|SELECT)$/.test(document.activeElement?.tagName))) { $("cfind").focus(); if (e.metaKey || e.ctrlKey) e.preventDefault(); return; }
+  if (page === "configs" && (e.code === "KeyF" && (e.metaKey || e.ctrlKey) || e.key.length === 1 && e.key !== " " && !e.metaKey && !e.ctrlKey && !e.altKey && !/^(INPUT|SELECT)$/.test(document.activeElement?.tagName))) { $("cfind").focus(); if (e.metaKey || e.ctrlKey) e.preventDefault(); return; }
   if (e.key !== "Escape") return;
   if (page === "configs" && query) { seek(""); draw(); } else if (sure) { sure = ""; draw(); } else if (page !== "home") goBack();
 });
 $("min").onclick = () => call("/api/window", { text: "min" });
 $("close").onclick = () => call("/api/window", { text: "close" });
 
-function draw() { if (S) ({ home, configs, choose, settings, door, dns, update, rules, apps, sites, tunnel }[page] ?? (() => { }))(); }
+function draw() { if (S) ({ home, configs, choose, settings, door, dns, update, rules, apps, sites, tunnel, sees }[page] ?? (() => { }))(); }
 let last = "", busy = false;
 async function refresh() {
   if (busy || document.hidden && S) return;

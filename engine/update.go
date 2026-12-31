@@ -40,13 +40,14 @@ type Release struct {
 	Version string `json:"version"`
 	Notes   string `json:"notes,omitempty"` // what is new in it, in Markdown
 	Size    int64  `json:"size,omitempty"`  // of the file for this system
-	Hash    string `json:"hash,omitempty"`  // its SHA-256 as GitHub gives it, empty as long as only the version is known. Before a file is used GitHub is asked again
+	Hash    string `json:"hash,omitempty"`  // its SHA-256 as GitHub gives it, empty as long as only the version is known
 }
 
 // update is how far this copy is with a newer version. Each version has one of its own: what still runs for an older one writes
 // into that, where nobody looks any more.
 type update struct {
 	asked   time.Time          // when it last asked for one
+	facts   *Release           // what GitHub has said in this run. What an earlier one wrote down any program of the same person can have changed
 	end     context.CancelFunc // ends a download, nil when none is under way
 	over    chan struct{}      // closed when the last download has let go of the file
 	got     atomic.Int64       // bytes that are here
@@ -57,6 +58,7 @@ type update struct {
 var (
 	versionText = regexp.MustCompile(`^\d{1,4}(\.\d{1,4}){1,3}$`) // nothing else becomes a part of a path
 	errDisk     = errors.New("the file cannot be written")
+	errCrowded  = errors.New("GitHub has too many questions from this address. Try again in an hour")
 	errChanged  = errors.New("the file is not the one GitHub has. Download it once more")
 )
 
@@ -140,7 +142,7 @@ func (a *App) newest(ctx context.Context) (string, error) {
 	if !online {
 		return "", errOffline
 	}
-	c, err := a.github(20 * time.Second)
+	c, err := a.github(20*time.Second, false)
 	if err != nil {
 		return "", err
 	}
@@ -169,7 +171,17 @@ func (a *App) newest(ctx context.Context) (string, error) {
 
 // describe asks GitHub for what is new in a version, and for the size and the SHA-256 of its file for this system.
 func (a *App) describe(ctx context.Context, r *Release) error {
-	c, err := a.github(20 * time.Second)
+	err := a.describeBy(ctx, r, false)
+	if errors.Is(err, errCrowded) { // it answers each address sixty times an hour. Many people share the server's, and the line has another one
+		if a.describeBy(ctx, r, true) == nil {
+			err = nil
+		}
+	}
+	return err
+}
+
+func (a *App) describeBy(ctx context.Context, r *Release, line bool) error {
+	c, err := a.github(20*time.Second, line)
 	if err != nil {
 		return err
 	}
@@ -179,7 +191,7 @@ func (a *App) describe(ctx context.Context, r *Release) error {
 	}
 	defer res.Body.Close()
 	if res.StatusCode == 403 || res.StatusCode == 429 {
-		return errors.New("GitHub has too many questions from this address. Try again in an hour")
+		return errCrowded
 	}
 	if res.StatusCode != 200 {
 		return fmt.Errorf("GitHub answered %d", res.StatusCode)
@@ -201,15 +213,22 @@ func (a *App) describe(ctx context.Context, r *Release) error {
 			// How to install it comes last in the text, after a line of its own. The app does that.
 			r.Notes, _, _ = strings.Cut(strings.ReplaceAll(facts.Body, "\r\n", "\n"), "\n\nInstall ")
 			r.Notes = strings.TrimSpace(strings.ToValidUTF8(r.Notes[:min(len(r.Notes), 8000)], ""))
+			said := *r
+			a.set(func() {
+				if now := a.release(); now != nil && now.Version == r.Version {
+					a.update.facts = &said
+				}
+			})
 			return nil
 		}
 	}
 	return errors.New("GitHub has no file for this system yet")
 }
 
-// github is a client for GitHub. On the plain line names are looked up without the line's own name server, which may lie.
-func (a *App) github(limit time.Duration) (*http.Client, error) {
-	c, err := a.web(limit)
+// github is a client for GitHub, on the plain line even while there is a connection when line says so. There names are looked up without
+// the line's own name server, which may lie.
+func (a *App) github(limit time.Duration, line bool) (*http.Client, error) {
+	c, err := a.webBy(limit, line)
 	if err != nil {
 		return nil, err
 	}
@@ -304,9 +323,39 @@ func (a *App) keepRelease(r *Release) {
 	}
 }
 
+// stayed is how long a new version has to run before the one before it is thrown away: long enough to have connected.
+const stayed = 20 * time.Second
+
+// proven throws away the version before this one. From then on there is no way back.
+func (a *App) proven() {
+	a.mu.Lock()
+	old := a.before
+	a.before = nil
+	a.mu.Unlock()
+	throwAway(old)
+}
+
+func throwAway(folders []string) {
+	for _, d := range folders {
+		if err := os.RemoveAll(d); err != nil {
+			note("update: the other version is still there: %v", err)
+		}
+	}
+}
+
 // findUpdate looks at the start what an earlier run has left of a newer version. By now this may be that version.
 func (a *App) findUpdate() {
-	tookPlace()
+	greet := func(kind, text string) {
+		a.set(func() { a.hello = &Note{Kind: kind, Text: text}; a.note = a.hello })
+	}
+	if before, back := leftBehind(); newer(back, Version) {
+		note("update: %s did not stay open. This is %s again", back, Version)
+		greet("warn", "Rah "+back+" did not stay open on this Mac, so "+Version+" is back.")
+		throwAway(before)
+	} else if len(before) > 0 {
+		a.set(func() { a.before = before })
+		go func() { pause(a.root, stayed); a.proven() }()
+	}
 	a.mu.Lock()
 	u := a.update
 	a.mu.Unlock()
@@ -314,7 +363,7 @@ func (a *App) findUpdate() {
 	if r == nil || !newer(r.Version, Version) {
 		if r != nil && r.Version == Version {
 			note("update: this is %s now", Version)
-			a.set(func() { a.renewed = true; a.note = a.greeting() })
+			greet("good", "Rah is "+Version+" now.")
 		}
 		a.keepRelease(nil)
 		return
@@ -325,15 +374,6 @@ func (a *App) findUpdate() {
 	}
 	u.got.Store(got)
 	a.set(func() {})
-}
-
-// greeting tells once that this is a new version. Connecting clears what the window said before, so it is said again after that. Call
-// with mu held.
-func (a *App) greeting() *Note {
-	if !a.renewed {
-		return nil
-	}
-	return &Note{Kind: "good", Text: "Rah is " + Version + " now."}
 }
 
 func sizeOf(file string) int64 {
@@ -414,7 +454,7 @@ func (a *App) Update() {
 
 // place puts a version that is here in the place of this one. When that goes well this program ends soon after.
 func (a *App) place(u *update, r *Release) {
-	err := runInstaller(a.file(r), r.Hash)
+	err := runInstaller(a.file(r), r)
 	note("update: %s put in the place of %s: %v", r.Version, Version, err)
 	if errors.Is(err, errChanged) || errors.Is(err, os.ErrNotExist) {
 		os.Remove(a.file(r))
@@ -449,9 +489,13 @@ func (a *App) fetch(ctx context.Context, u *update, r *Release) error {
 	if !online {
 		return errOffline
 	}
-	// Asked each time and then kept in memory. What an earlier run wrote down lies where every program of the same person can write, and on
-	// Windows the file gets an administrator's rights.
-	if err := a.describe(ctx, r); err != nil {
+	// Only what GitHub has said in this run counts, because on Windows the file gets an administrator's rights.
+	a.mu.Lock()
+	facts := u.facts
+	a.mu.Unlock()
+	if facts != nil {
+		*r = *facts
+	} else if err := a.describe(ctx, r); err != nil {
 		return err
 	}
 	if !a.learn(r) {
@@ -489,6 +533,7 @@ func (a *App) fetch(ctx context.Context, u *update, r *Release) error {
 		os.Remove(part)
 		r.Hash = "" // it may have been put there anew: next time GitHub is asked for it again
 		a.learn(r)
+		a.set(func() { u.facts = nil })
 		u.got.Store(0)
 		return err
 	}
@@ -516,7 +561,7 @@ func (a *App) piece(whole context.Context, u *update, r *Release, part string) e
 	if at > r.Size {
 		at = 0
 	}
-	c, err := a.github(0)
+	c, err := a.github(0, false)
 	if err != nil {
 		return err
 	}

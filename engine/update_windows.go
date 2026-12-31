@@ -12,7 +12,7 @@ const installer = "Rah-Setup.exe"
 
 // runInstaller starts the installer, for which Windows asks once. It ends this app itself, exchanges it and opens it again. Told that it is
 // an update it waits for no click.
-func runInstaller(file, hash string) error {
+func runInstaller(file string, r *Release) error {
 	name, err := windows.UTF16PtrFromString(file)
 	if err != nil {
 		return err
@@ -25,7 +25,7 @@ func runInstaller(file, hash string) error {
 	}
 	f := os.NewFile(uintptr(h), file)
 	defer f.Close()
-	if err := checkOpen(f, hash); err != nil {
+	if err := checkOpen(f, r.Hash); err != nil {
 		return err
 	}
 	verb, _ := windows.UTF16PtrFromString("runas")
@@ -38,5 +38,5 @@ func runInstaller(file, hash string) error {
 	return nil
 }
 
-// tookPlace has nothing to do here: the installer leaves nothing of the version before.
-func tookPlace() {}
+// leftBehind has nothing to find here: the installer tries the new version before the old one makes way, and leaves nothing of it.
+func leftBehind() (folders []string, back string) { return }
