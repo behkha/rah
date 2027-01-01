@@ -9,7 +9,6 @@ import (
 	"net/netip"
 	"runtime"
 	"slices"
-	"strings"
 	"sync"
 
 	xlog "github.com/xtls/xray-core/common/log"
@@ -183,7 +182,7 @@ func StartLive(s Spec) (*Live, error) {
 	// are reached directly and that Iranian sites skip the tunnel if the person wants them to.
 	var rules []obj
 	send := func(way string, match obj) {
-		if s.extra(way) != nil || way == WayTunnel && r.Link.Network != "hysteria" {
+		if s.extra(way) != nil || way == WayTunnel && !r.Link.carriesQUIC() {
 			// QUIC inside a tunnel over TCP is slow. Refused, browsers fall back to TCP at once. An extra tunnel always refuses it:
 			// it may change between configs of both kinds, and the rules stay as they are then.
 			quic := maps.Clone(match)
@@ -386,7 +385,7 @@ func (v *Live) Swap(s Spec, way string) (err error) {
 
 // sameFrame says whether only routes differ between two specs, so that Swap is enough.
 func (s Spec) sameFrame(o Spec) bool {
-	hy := func(x Spec) bool { return strings.HasPrefix(x.Link, "hy") }
+	hy := func(x Spec) bool { l, err := ParseLink(x.Link); return err == nil && l.carriesQUIC() }
 	return s.Iface == o.Iface && s.Port == o.Port && s.Own == o.Own && s.Whole == o.Whole && s.sameDoor(o) && s.IranDirect == o.IranDirect && hy(s) == hy(o) &&
 		sameServers(s.DNS, o.DNS) && s.RestDirect == o.RestDirect && slices.Equal(s.Rules, o.Rules) && slices.Equal(s.LineDNS, o.LineDNS) &&
 		slices.EqualFunc(s.Extra, o.Extra, func(x, y Exit) bool { return x.Way == y.Way && x.Own == y.Own })

@@ -124,11 +124,14 @@ func (a *App) establish(ctx context.Context, c *conn) time.Duration {
 	if !ok && len(picks) > 0 && a.astray(ctx, c) {
 		return 0
 	}
+	trying, settled := ctx, func() {}
 	if !ok && pinned == nil && ctx.Err() == nil {
 		if p, ok = a.firstFromSearch(ctx); !ok && a.astray(ctx, c) {
 			return 0
 		}
+		trying, settled = a.untilBetter(ctx, p)
 	}
+	defer settled()
 	if ctx.Err() != nil {
 		return 0
 	}
@@ -139,8 +142,11 @@ func (a *App) establish(ctx context.Context, c *conn) time.Duration {
 		}
 		return a.failed(ctx, c, a.explain(ctx))
 	}
-	if err := a.bring(ctx, c, p); err != nil {
+	if err := a.bring(trying, c, p); err != nil {
 		c.down()
+		if trying.Err() != nil {
+			return 0 // what the search found is next
+		}
 		n := &Note{Kind: "warn", Text: capital(err.Error()) + ".", Label: "Try again", Do: "retry"}
 		if _, ok := errors.AsType[portTaken](err); ok {
 			n.Label, n.Do = "Change it", "door"
@@ -151,6 +157,32 @@ func (a *App) establish(ctx context.Context, c *conn) time.Duration {
 		a.search(false, false) // returns at once; does nothing when one runs already
 	}
 	return healthEvery
+}
+
+// untilBetter ends when the search under way is done and has another route than p to offer. Where packets get lost, the first route it
+// lets a page through on can take a quarter of a minute for the next page.
+func (a *App) untilBetter(ctx context.Context, p Pick) (context.Context, context.CancelFunc) {
+	ctx, cancel := context.WithCancel(ctx)
+	a.mu.Lock()
+	f := a.find
+	a.mu.Unlock()
+	if f != nil {
+		go func() {
+			select {
+			case <-f.done:
+			case <-ctx.Done():
+				return
+			}
+			a.mu.Lock()
+			better := a.offer != nil && !a.offer.picks[0].same(p)
+			a.mu.Unlock()
+			if better {
+				note("the search is done before %s has shown a page", a.words(p))
+				cancel()
+			}
+		}()
+	}
+	return ctx, cancel
 }
 
 // astray looks at the line when nothing answers. It is true when no config is to blame, because the line is dead or by

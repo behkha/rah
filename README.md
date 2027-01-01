@@ -137,6 +137,9 @@ it, or nowhere. Each way is a group. Add to it what should go there, or click an
 - For your phone, click the code sign beside the config’s name and scan the code with the phone’s own app, V2Box 10.2 on an
   iPhone for example. It holds the config with everything Rah found for this network, so use it on the same network and scan
   a new one on another.
+- Some operators drop what you send to a server, all of it or three packets in ten, so that uploads stand still. Pings mostly get through.
+  A `hysteria2` link that names Xray’s `xicmp` in its settings (`fm`) travels inside them, and Rah shows it as ICMP. It needs a server that
+  is set up for that. On Windows it also needs the permission Rah asks for to cover the whole computer.
 - Iranian sites skip the tunnel. You can change that in the settings.
 - Your links stay on your computer. Rah has no account and collects nothing.
 - Rah asks Cloudflare for your public address to see which operator you are on, and public DNS servers for names. Speed is
@@ -171,6 +174,7 @@ to the Trash. Your links stay in `~/Library/Application Support/Rah` until you d
 
 - `engine/` everything but the window. Xray-core is built in as a library.
   - `link.go`, `setup.go`, `outbound.go`: what a link says, which settings to try on it, what the core gets.
+  - `echo*.go`: carrying a config inside pings.
   - `measure.go`, `search.go`, `find.go`: one trial, a whole search, searches beside a running connection and what they look at.
   - `ping.go`: whether configs answer, and how long the way is.
   - `update*.go`: a newer version of the app, from the question to taking this one's place.

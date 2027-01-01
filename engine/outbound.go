@@ -76,6 +76,11 @@ func (r Route) outbound(tag, iface string) obj {
 		if l.obfs == "salamander" {
 			mask["udp"] = []obj{{"type": "salamander", "settings": obj{"password": l.obfsPassword}}}
 		}
+		if l.pings {
+			sock["mark"] = echoMark
+			// Routers forget who sent a ping after half a minute, and after a restart of the server nobody tells this side.
+			quic["keepAlivePeriod"], quic["maxIdleTimeout"] = 5, 15
+		}
 		stream["hysteriaSettings"] = obj{"version": 2, "auth": l.secret}
 		stream["finalmask"] = mask
 	}

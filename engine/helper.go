@@ -15,22 +15,28 @@ import (
 var Version = "1.6.0" // a test builds one that thinks it is older
 
 // helperVersion changes when the helper's own work changes. Only then is it installed again, which asks for permission.
-const helperVersion = "16"
+const helperVersion = "17"
 
 // The helper is this same program, running with the rights to carry the whole computer's traffic. It listens on a
 // local channel that only people signed in at this computer can open (on the Mac only the one who installed it), and
-// knows five commands. Another program of the same person could still ask for a tunnel of its own while none is up; it
+// knows six commands. Another program of the same person could still ask for a tunnel of its own while none is up; it
 // could as well change the app's stored configs, so that line is not defended here.
 type request struct {
-	Cmd  string `json:"cmd"` // hello, begin, start, swap, stop
+	Cmd  string `json:"cmd"` // hello, begin, start, swap, stop, pings
 	Spec *Spec  `json:"spec,omitempty"`
 	Way  string `json:"way,omitempty"` // which tunnel to swap, the main one when empty
+
+	// For "pings", see lendEcho: the server, the network card and the port that asks.
+	Addr  string `json:"addr,omitempty"`
+	Iface string `json:"iface,omitempty"`
+	Port  int    `json:"port,omitempty"`
 }
 
 type reply struct {
 	Error   string    `json:"error,omitempty"`
 	Version string    `json:"version,omitempty"`
-	Log     []logLine `json:"log,omitempty"` // what the helper has to say to this person since the last answer
+	Port    int       `json:"port,omitempty"` // where the helper takes the pings
+	Log     []logLine `json:"log,omitempty"`  // what the helper has to say to this person since the last answer
 }
 
 var (
@@ -84,6 +90,12 @@ func serveHelper(l net.Listener) error {
 					note("helper: the app went away, tunnel taken down")
 				}
 			}()
+			var endPings func() // of those this channel has, see lendEcho
+			defer func() {
+				if endPings != nil {
+					endPings()
+				}
+			}()
 			in, out := bufio.NewScanner(c), json.NewEncoder(c)
 			in.Buffer(nil, 256<<10) // one request per line, and no program can fill the memory with one
 			for in.Scan() {
@@ -92,10 +104,12 @@ func serveHelper(l net.Listener) error {
 					return
 				}
 				var err error
-				t0 := time.Now()
+				port, t0 := 0, time.Now()
 				mu.Lock()
 				switch {
 				case q.Cmd == "hello":
+				case q.Cmd == "pings" && endPings == nil:
+					port, endPings, err = lendEcho(q.Addr, q.Iface, q.Port)
 				case q.Cmd == "begin":
 					// A start follows. What is nobody's yet goes ahead of it: that may be why the last one brought the helper down,
 					// and the next one may do the same.
@@ -130,11 +144,11 @@ func serveHelper(l net.Listener) error {
 				}
 				mu.Unlock()
 				heard.turn(q.Cmd == "stop" && err == nil)
-				r := reply{Version: helperVersion}
+				r := reply{Version: helperVersion, Port: port}
 				if err != nil {
 					r.Error = err.Error()
 					noteFor(who, "helper: %s failed after %.1f s: %v", q.Cmd, time.Since(t0).Seconds(), err)
-				} else if q.Cmd != "hello" && q.Cmd != "begin" {
+				} else if q.Cmd != "hello" && q.Cmd != "begin" && q.Cmd != "pings" {
 					noteFor(who, "helper: %s done in %.1f s", q.Cmd, time.Since(t0).Seconds())
 				}
 				r.Log = fetched(who)

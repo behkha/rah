@@ -14,6 +14,7 @@ Pick the checks the change can break, cheapest first. A pass holds only for the 
 | anything | 1 |
 | `measure.go`, `search.go`, `setup.go`, `outbound.go`, `header.go`, `link.go`, `scan.go` | 2 |
 | `app.go`, `keep.go`, `door*.go`, `find.go`, `ping.go`, `config.go`, `api.go`, `store.go`, `log.go`, `rules.go`, `extra.go` | 3 |
+| `echo*.go` | "Inside pings" in 2, then 5 on the Mac and 6 on Windows |
 | `outside.go`, `operator.go` | "Who hears the names" in 2, then 3 |
 | `sites.go` | "What sites see" in 4 |
 | `ui/` | 4 |
@@ -47,6 +48,19 @@ LABDNS=217.218.155.155 LAB=leak /tmp/rah-lab configs.txt
 ```
 "past the tunnel" has to be `leak` on a line in Iran: there it asks the Iranian server in LABDNS as a program would whose names leak. "as
 browsers do" has to be `none`, "nobody answers" `unknown`, "own server" `chosen`. "as programs do now" is what this computer really does.
+
+### Inside pings
+A config with `xicmp` needs a server with the rights to answer pings itself, so no far end on this computer can stand in for it. With a file
+that holds only such a link:
+```bash
+LAB=pass /tmp/rah-lab icmp.txt     # first page in 0.4 to 0.8 s, the next in 0.2 s, three times
+```
+- Then a full search beside the other configs: it has to come out first where uploads through Cloudflare stand still.
+- Downloads far below the line's speed mean that the system's buffer is too small again (`SO_RCVBUF` in `echo_darwin.go`): 25 instead of
+  118 Mbit/s on 2027-01-01. macOS grants 8 KB unless asked.
+- The pings have to stay on the real network card while Rah is on. Bound to another one, `utun5` for example, they get no answer.
+- A phone reads the link as it is: `open -g -b hossin.asaadi.V2Box` with a made-up one that leads to 127.0.0.1, and a program that listens
+  to ping answers on this Mac sees 1258 bytes in each.
 
 A change to `search.go` or `measure.go` always needs the made-up lines: throttled addresses, choked uploads, a poor line or a list of
 120 servers are never all there on the real one. For each it says how much worse the pick is than the best there is. Up to 15 % is

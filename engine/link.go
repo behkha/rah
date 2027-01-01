@@ -30,6 +30,7 @@ type Link struct {
 	publicKey, shortID, spiderX, mldsa                                                 string
 	obfs, obfsPassword, up, down, cipher, pinned                                       string
 	alterID                                                                            int
+	pings                                                                              bool // Hysteria2 inside pings, see echo.go
 	extra                                                                              json.RawMessage
 }
 
@@ -181,11 +182,43 @@ func parseHysteria(raw string) (*Link, error) {
 	}
 	l := &Link{Protocol: "hysteria2", Address: u.Hostname(), Port: port, Name: u.Fragment, Network: "hysteria",
 		Security: "tls", secret: secret, sni: q.Get("sni"), obfs: q.Get("obfs"), obfsPassword: q.Get("obfs-password"),
-		up: q.Get("up"), down: q.Get("down"), pinned: q.Get("pinSHA256")}
+		up: q.Get("up"), down: q.Get("down"), pinned: first(q.Get("pcs"), q.Get("pinSHA256"))}
+	if err := l.masks(q.Get("fm")); err != nil {
+		return nil, err
+	}
 	if l.obfs != "" && l.obfs != "none" && l.obfs != "salamander" {
 		return nil, fmt.Errorf("hysteria2 obfuscation %q is not supported", l.obfs)
 	}
 	return l, nil
+}
+
+// masks reads what a Hysteria2 link says its packets travel in, in the core's own words ("finalmask").
+func (l *Link) masks(text string) error {
+	var m struct {
+		UDP []struct {
+			Type     string `json:"type"`
+			Settings struct {
+				Password string `json:"password"`
+			} `json:"settings"`
+		} `json:"udp"`
+	}
+	if text == "" {
+		return nil
+	}
+	if json.Unmarshal([]byte(text), &m) != nil {
+		return errors.New("the link's finalmask settings are damaged")
+	}
+	for i, x := range m.UDP {
+		switch {
+		case x.Type == "salamander":
+			l.obfs, l.obfsPassword = x.Type, x.Settings.Password
+		case x.Type == "xicmp" && i == len(m.UDP)-1: // the last one is the outermost, and there is nothing around a ping
+			l.pings = true
+		default:
+			return fmt.Errorf("hysteria2 inside %q is not supported", x.Type)
+		}
+	}
+	return nil
 }
 
 func parseShadowsocks(raw string) (*Link, error) {
@@ -277,7 +310,11 @@ func (l *Link) Key() string {
 	if l.Network == "xhttp" {
 		mode = "" // the app tries the modes itself
 	}
-	h := sha256.Sum256([]byte(strings.Join([]string{l.Protocol, addr, strconv.Itoa(l.Port), l.Network, l.Security, l.secret,
+	carrier := l.Network
+	if l.pings {
+		carrier = "pings" // over UDP it would be another config
+	}
+	h := sha256.Sum256([]byte(strings.Join([]string{l.Protocol, addr, strconv.Itoa(l.Port), carrier, l.Security, l.secret,
 		l.serverName(), l.hostHeader(), l.path, l.serviceName, mode, l.flow, l.publicKey, l.shortID, l.obfsPassword, l.cipher}, "\x00")))
 	return hex.EncodeToString(h[:6])
 }
@@ -314,6 +351,10 @@ func (l *Link) CanFront() bool {
 	return cfHTTPPorts[l.Port]
 }
 
+// carriesQUIC says whether browsers may use QUIC inside it. Inside pings they may not: downloads ran at 36 and 81 Mbit/s with it and at
+// 120 without.
+func (l *Link) carriesQUIC() bool { return l.Network == "hysteria" && !l.pings }
+
 // Kind is the sort of connection it makes, in the word people know it by.
 func (l *Link) Kind() string {
 	switch {
@@ -321,13 +362,20 @@ func (l *Link) Kind() string {
 		return "REALITY"
 	case l.Protocol == "ss":
 		return "Shadowsocks"
+	case l.pings:
+		return "ICMP"
 	}
 	return map[string]string{"tcp": "TCP", "ws": "WebSocket", "grpc": "gRPC", "xhttp": "XHTTP", "httpupgrade": "HTTPUpgrade",
 		"hysteria": "Hysteria2"}[l.Network]
 }
 
 // Label describes the link by what it is, for configs that carry several names.
-func (l *Link) Label() string { return fmt.Sprintf("%s %d", l.Kind(), l.Port) }
+func (l *Link) Label() string {
+	if l.pings { // pings have no port
+		return l.Kind()
+	}
+	return fmt.Sprintf("%s %d", l.Kind(), l.Port)
+}
 
 // ForOtherApps is the link's text for one route, with its settings, to use in another app. What a link cannot carry
 // (mux, and in a vmess link the fragment) is said beside it.
