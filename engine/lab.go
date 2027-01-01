@@ -31,7 +31,7 @@ func LabFind(text string, saver bool) {
 		return
 	}
 	defer pw.Close()
-	configs := gather(links, serverNames(ctx, links, pw.Dial), nil)
+	configs := gather(links, serverNames(ctx, links, pw.Dial, nil), nil)
 	fmt.Printf("%5.1fs %d links, %d configs\n", time.Since(t0).Seconds(), len(links), len(configs))
 	for _, c := range configs {
 		fmt.Printf("        %-22s front=%-5v %s/%s port %d, %d addresses\n", c.Name, c.Front, c.Link.Network, c.Link.Security, c.Link.Port, len(c.Addrs))

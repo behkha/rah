@@ -76,6 +76,7 @@ Data races are counted in all; the known ones are all inside xray-core.
 go build -tags lab -o /tmp/farend ./cmd/farend && mkdir -p /tmp/far && /tmp/farend /tmp/far &
 python3 build/test/flows.py /tmp/far/configs.txt
 ```
+- That one goes out the way this computer does. With no VPN on, in Iran, it gets no page, and the first connection fails: use the real configs then.
 - A half that ends with a traceback leaves its server on port 8873 or 8874, and the next run talks to that one. End it first.
 
 ## 4. The window
@@ -97,10 +98,15 @@ go build -o /tmp/rah-dev . && mkdir -p /tmp/rah-data && RAH_DATA=/tmp/rah-data /
 Click an address on the first page, then Check, in each of these states, on a line in Iran:
 - Connected: the Iranian sites see the own address, all others the server's. What a row "Sees" is what `https://<site>/cdn-cgi/trace` shows in
   a browser that is covered. A name that does not exist leads nowhere.
-- With a rule for one of them: past the tunnel it sees the own address, blocked nothing. Every change marks the results as old.
-- Not connected: all see the own address, or the one of another VPN that is on.
+- With a rule for one of them: past the tunnel it sees the own address, blocked nothing. Every change marks the results as old, nothing else
+  does.
+- Not connected: all see the own address, or the one of another VPN that is on. A site whose name leads to the filter gets nothing.
+- In the mode Proxy, with SOCKS5: `tsetmc.com`, an Iranian site whose name does not show it, sees the own address, and the open row says that
+  a program with `socks5h://` goes through the tunnel. With HTTP it goes through the tunnel. `curl -x` both ways and
+  `lsof -nP -a -p <pid> -iTCP` show whether the page is right: past the tunnel Rah itself connects to the site.
 - With a name server that carries blocked sites itself, as some in Iran do, past the tunnel or not connected: `google.com` and
-  `github.com` are led to its owner, and sites that say what they see name an address that is neither the own one nor the server's.
+  `github.com` are led to its owner, and sites that say what they see name an address that is neither the own one nor the server's. Such an
+  address shows valid certificates of both Google and GitHub, which nobody else's does.
 
 ### An update
 ```bash

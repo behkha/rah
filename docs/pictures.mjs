@@ -13,7 +13,7 @@ const called = { sina: c => `VIP ${c}`, backup: c => `${c}, spare`, work: c => `
 const some = (sub, n) => Array.from({ length: n }, (_, i) => conf((called[sub] ?? (c => c))(`${["Netherlands", "Finland", "Germany", "France", "Turkey"][i % 5]} ${1 + Math.floor(i / 5)}`), sub, 0, 0, 0, i % 7 === 6 ? -1 : 90 + i * 7 % 110));
 const base = {
   n: 1, version: "1", phase: "on", want: true, covers: "whole", line: "wifi", find: null, note: null, checked: at, pinned: false, whole: true, mode: "vpn", door: { http: false, ip: "127.0.0.1", port: 21080 }, iran: true, rules: [], rest: false, tunnels: [],
-  lend: false, move: true, dns: "", ownDns: [], networks: [], takes: [12, .1], update: null, look: true, windows: false, login: true,
+  lend: false, move: true, dns: "", ownDns: [], tongues: ["en", "fa"], networks: [], takes: [12, .1], update: null, look: true, windows: false, login: true,
   here: { ip: "203.0.113.24", country: "IR" }, there: { ip: "198.51.100.7", country: "DE" }, leak: { state: "none", by: ["Cloudflare"] }, sites: [],
 };
 const site = (name, state, more) => ({ site: name, name, state, ip: "198.51.100.7", country: "DE", owner: "Hetzner", way: "tunnel", ...more }), own = { ip: "203.0.113.24", country: "IR", owner: "Irancell", own: true, way: "direct" };

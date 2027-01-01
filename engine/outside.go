@@ -259,7 +259,18 @@ func (x server) name() string {
 
 func ownerName(s string) string {
 	s = ownerForm.ReplaceAllString(tidyTitle(s), "")
-	return first(ownerCalled[strings.ToLower(s)], s)
+	if known := ownerCalled[strings.ToLower(s)]; known != "" {
+		return known
+	}
+	words := strings.Fields(s) // some are as long as "TEKNOSOS BILISIM HIZMETLERI VE TIC. LTD. STI."
+	if words = words[:min(3, len(words))]; s == strings.ToUpper(s) {
+		for i, w := range words {
+			if len(w) > 4 {
+				words[i] = w[:1] + strings.ToLower(w[1:])
+			}
+		}
+	}
+	return strings.Join(words, " ")
 }
 
 // leakService has names looked up by ask and tells, over dial, who came with the question.

@@ -2,6 +2,7 @@ package engine
 
 import (
 	"os/exec"
+	"regexp"
 	"strings"
 )
 
@@ -20,3 +21,11 @@ func otherVPN() string {
 	}
 	return ""
 }
+
+// languages are the ones the person has chosen, the first one first. Browsers tell every site, all of them or the first.
+func languages() []string {
+	out, _ := exec.Command("/usr/bin/defaults", "read", "-g", "AppleLanguages").Output()
+	return languageCode.FindAllString(string(out), -1) // ( "en-US", "fa-IR" )
+}
+
+var languageCode = regexp.MustCompile(`[A-Za-z]{2,3}(-[A-Za-z0-9]+)*`)

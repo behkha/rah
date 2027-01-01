@@ -29,7 +29,7 @@ func LabLeak(text string) {
 	}
 	defer pw.Close()
 	const port = 21097
-	for _, c := range gather(links, serverNames(ctx, links, pw.Dial), nil) {
+	for _, c := range gather(links, serverNames(ctx, links, pw.Dial, nil), nil) {
 		if len(c.Addrs) == 0 {
 			continue
 		}

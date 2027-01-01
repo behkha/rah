@@ -22,13 +22,14 @@ type View struct {
 	N        int        `json:"n"`
 	Version  string     `json:"version"`
 	Phase    string     `json:"phase"`
-	Want     bool       `json:"want"`   // it is meant to be on, and gets there by itself
-	Covers   string     `json:"covers"` // what the running connection covers: whole, browsers
-	Line     string     `json:"line"`   // the kind of line it has: wifi, cable, mobile, or none
-	Here     *Place     `json:"here"`   // the address of the line
-	There    *Place     `json:"there"`  // the one the running connection comes from
-	Leak     *Leak      `json:"leak"`   // who hears the names meanwhile
-	Sites    []Seen     `json:"sites"`  // what sites see, for those on the person's list
+	Want     bool       `json:"want"`    // it is meant to be on, and gets there by itself
+	Covers   string     `json:"covers"`  // what the running connection covers: whole, browsers
+	Line     string     `json:"line"`    // the kind of line it has: wifi, cable, mobile, or none
+	Here     *Place     `json:"here"`    // the address of the line
+	There    *Place     `json:"there"`   // the one the running connection comes from
+	Leak     *Leak      `json:"leak"`    // who hears the names meanwhile
+	Sites    []Seen     `json:"sites"`   // what sites see, for those on the person's list
+	Tongues  []string   `json:"tongues"` // the languages that browsers can tell them
 	Network  *NetView   `json:"network"`
 	Now      *NowView   `json:"now"`
 	Find     *Progress  `json:"find"`
@@ -132,7 +133,7 @@ type ConfView struct {
 func (a *App) State() View {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	v := View{N: a.version, Version: Version, Phase: a.phase, Want: a.want, Covers: a.covers, Find: a.progress, Note: a.note, Configs: []ConfView{}, Networks: []NetView{}, Subs: []SubView{}, Rules: []Rule{}, Tunnels: []TunView{}, Other: a.other, OwnDNS: a.ownDNS, Takes: searchTakes}
+	v := View{N: a.version, Version: Version, Phase: a.phase, Want: a.want, Covers: a.covers, Find: a.progress, Note: a.note, Configs: []ConfView{}, Networks: []NetView{}, Subs: []SubView{}, Rules: []Rule{}, Tunnels: []TunView{}, Other: a.other, OwnDNS: a.ownDNS, Tongues: a.tongues, Takes: searchTakes}
 	if a.haveLine {
 		v.Line = a.line.Kind
 	}
@@ -586,7 +587,7 @@ func (a *App) add(ctx context.Context, text string) (r Answer) {
 		r.Count += len(got)
 		a.store.change(func(d *data) { d.SubLinks[u], d.SubNames[u] = got, name })
 	}
-	a.reload(ctx, true)
+	a.reload(ctx, newNames)
 	return
 }
 
@@ -662,7 +663,7 @@ func (a *App) removeSub(key string) {
 // any more: the networks forget them, and a connection through one, or on its way to one, goes on with what is left. So does
 // a search the connection waits for. Any other ends when it has nothing left to look at.
 func (a *App) dropped(keys map[string]bool) {
-	a.reload(context.Background(), false)
+	a.reload(context.Background(), noNames)
 	a.mu.Lock()
 	for _, c := range a.configs {
 		delete(keys, c.Key)
@@ -863,7 +864,7 @@ func (a *App) refreshSubs() {
 		if some { // one that is gone for good must not have the others loaded again and again
 			a.store.change(func(d *data) { d.SubsAt = time.Now() })
 		}
-		a.reload(a.root, true)
+		a.reload(a.root, allNames)
 	}()
 }
 

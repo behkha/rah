@@ -2,6 +2,7 @@ package engine
 
 import (
 	"golang.org/x/sys/windows"
+	"golang.org/x/sys/windows/registry"
 	"golang.zx2c4.com/wireguard/windows/tunnel/winipcfg"
 )
 
@@ -21,4 +22,13 @@ func otherVPN() string {
 		}
 	}
 	return ""
+}
+
+// languages are the ones the person has chosen, the first one first. Browsers tell every site, all of them or the first.
+func languages() (out []string) {
+	if k, err := registry.OpenKey(registry.CURRENT_USER, `Control Panel\International\User Profile`, registry.QUERY_VALUE); err == nil {
+		defer k.Close()
+		out, _, _ = k.GetStringsValue("Languages")
+	}
+	return
 }

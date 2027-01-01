@@ -3,6 +3,7 @@ package engine
 import (
 	"bufio"
 	"context"
+	"crypto/tls"
 	"encoding/base64"
 	"errors"
 	"fmt"
@@ -15,6 +16,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/miekg/dns"
@@ -34,7 +36,8 @@ type Seen struct {
 	Owner string `json:"owner,omitempty"` // whose address that is
 	Own   bool   `json:"own,omitempty"`   // it is the line's own
 	Way   string `json:"way,omitempty"`   // where its traffic goes, empty without a connection
-	Why   string `json:"why,omitempty"`   // what sends it past the tunnel
+	Why   string `json:"why,omitempty"`   // what sends it past the tunnel, or nowhere
+	Named string `json:"named,omitempty"` // in the mode Proxy: where it goes for a program that leaves the name to the proxy, if elsewhere
 	Other bool   `json:"other,omitempty"` // it sees another address than the one where that way comes out
 	Old   bool   `json:"old,omitempty"`   // something has changed since
 	from  string
@@ -45,18 +48,20 @@ const (
 	SeenAsking  = "asking"
 	SeenSaid    = "said"    // the site says so
 	SeenShould  = "should"  // it has to be so by the way its traffic takes
-	SeenLed     = "led"     // a DNS server that is not Rah's leads it to somebody else, see doubtful. Owner says to whom
-	SeenHouse   = "house"   // it is in the person's own network
+	SeenLed     = "led"     // a name server leads it to somebody who carries it, see ledAway. Owner says to whom
+	SeenHouse   = "house"   // it is in a private network: the person's own, or the one behind the tunnel it goes through
 	SeenBlocked = "blocked" // nothing gets there
-	SeenNoName  = "noname"  // the name leads nowhere
+	SeenNoName  = "noname"  // no address was found for it
 )
 
-// Why a site skips the tunnel.
+// Why a site skips the tunnel or gets nothing.
 const (
-	WhyRule  = "rule"
-	WhyIran  = "iran"
-	WhyRest  = "rest"
-	WhyHouse = "house" // it is in the person's own network
+	WhyRule   = "rule"
+	WhyIran   = "iran"
+	WhyRest   = "rest"
+	WhyHouse  = "house"  // it is in the person's own network
+	WhyDNS    = "dns"    // it has the address of a name server that is reached past the tunnel
+	WhyFilter = "filter" // without a connection: its name leads to the filter
 )
 
 // firstSites are on the list until the person changes it.
@@ -98,10 +103,25 @@ func (a *App) RemoveSite(site string) {
 
 // standpoint changes with everything that can change what sites see. Call with mu held.
 func (a *App) standpoint() string {
-	if a.phase != On {
-		return fmt.Sprint("off ", a.lineNo)
+	out := fmt.Sprint(a.lineNo, a.id.Key, a.other, a.ownDNS, leavesFrom())
+	if a.phase == On {
+		out += fmt.Sprint(a.redo, a.runs.Addr, a.runs.Setup, a.runs.Link, a.sides)
+		if a.there != nil {
+			out += a.there.IP
+		}
 	}
-	return fmt.Sprint(a.lineNo, a.redo, a.runs.Addr, a.runs.Setup, a.runs.Link, a.sides)
+	return out
+}
+
+// leavesFrom is the address that programs leave from when nothing is set for them. It changes when a VPN goes on or off. Nothing is sent.
+func leavesFrom() string {
+	c, err := net.Dial("udp4", "1.1.1.1:53")
+	if err != nil {
+		return ""
+	}
+	defer c.Close()
+	from, _, _ := net.SplitHostPort(c.LocalAddr().String())
+	return from
 }
 
 // views lists the sites with what is known about each. Call with mu held.
@@ -110,7 +130,12 @@ func (a *App) views(sites []string) []Seen {
 	for i, s := range sites {
 		x, asked := a.seen[s]
 		x.Site, x.Name = s, Rule{Kind: RuleSite, Name: s}.label()
-		x.Old = asked && x.from != now
+		x.Old = asked && x.State != SeenAsking && x.from != now
+		if x.State == SeenShould && x.IP == "" && !x.Old { // where an extra tunnel comes out is known a little later
+			if at, _ := a.exit(x.Way); at != nil {
+				x.Place = *at
+			}
+		}
 		out[i] = x
 	}
 	return out
@@ -119,7 +144,6 @@ func (a *App) views(sites []string) []Seen {
 // See asks all of them.
 func (a *App) See() (err error) {
 	var ctx context.Context
-	var from string
 	var sites []string
 	a.store.read(func(d *data) { sites = slices.Clone(d.sites()) })
 	a.set(func() {
@@ -131,9 +155,8 @@ func (a *App) See() (err error) {
 			a.seeing()
 		}
 		ctx, a.seeing = context.WithCancel(a.root)
-		from = a.standpoint()
 		for _, s := range sites {
-			a.seen[s] = Seen{State: SeenAsking, from: from}
+			a.seen[s] = Seen{State: SeenAsking}
 		}
 	})
 	if err != nil {
@@ -141,7 +164,7 @@ func (a *App) See() (err error) {
 	}
 	go func() {
 		t0, said := time.Now(), 0
-		at := a.viewpoint(ctx)
+		at, from := a.viewpoint(ctx)
 		pool(ctx, 8, sites, func(site string) {
 			x := at.see(ctx, site)
 			a.set(func() {
@@ -167,21 +190,32 @@ func (a *App) See() (err error) {
 type viewpoint struct {
 	app   *App
 	on    bool
+	named bool // programs leave a site's name to Rah. Elsewhere they look it up themselves and come with the address
 	s     Spec
 	line  Identity
+	raw   dialFunc // past everything
 	there *Place   // without a connection: where programs come out now. Another VPN may be on
 	own   []string // name servers that Rah has not chosen
 	ask   asker    // for what Rah itself wants to know
+	tried *sync.Map
 }
 
 // asker looks up one kind of record.
 type asker func(ctx context.Context, name string, kind uint16) ([]string, error)
 
-func (a *App) viewpoint(ctx context.Context) viewpoint {
+// viewpoint also says what a.standpoint was at that moment.
+func (a *App) viewpoint(ctx context.Context) (v viewpoint, from string) {
 	a.mu.Lock()
-	v := viewpoint{app: a, on: a.phase == On, s: a.runs, line: a.id, own: slices.Concat(a.ownDNS, a.runs.LineDNS)}
+	for n := 0; a.phase == On && a.there == nil && n < 28 && ctx.Err() == nil; n++ { // where it comes out is known a moment after it is up
+		a.mu.Unlock()
+		pause(ctx, 250*time.Millisecond)
+		a.mu.Lock()
+	}
+	v = viewpoint{app: a, on: a.phase == On, s: a.runs, line: a.id, raw: a.line.Dial, own: slices.Concat(a.ownDNS, a.runs.LineDNS), tried: new(sync.Map)}
+	from = a.standpoint()
 	a.mu.Unlock()
 	if v.on {
+		v.named = !v.s.Whole && (v.s.Door == nil || v.s.Door.HTTP)
 		for _, d := range v.s.DNS {
 			if d.Direct {
 				v.own = append(v.own, d.Addr)
@@ -191,13 +225,13 @@ func (a *App) viewpoint(ctx context.Context) viewpoint {
 		v.ask = func(ctx context.Context, name string, kind uint16) ([]string, error) {
 			return askOver(ctx, inside, name, kind)
 		}
-		return v
+		return
 	}
 	v.ask = askOpenly // Iranian lines cut off names over HTTPS
 	if v.there = comesOut(ctx, v.s.covered(false)); v.there == nil {
 		v.there = &Place{v.line.IP, v.line.Country}
 	}
-	return v
+	return
 }
 
 // askOpenly asks a public name server like any program. The filter answers in its place for what it blocks.
@@ -237,58 +271,84 @@ func (v viewpoint) end(way string) (at *Place, open, own bool) {
 	case way == WayBlock:
 		return nil, false, false
 	}
+	v.app.mu.Lock()
 	at, open = v.app.exit(way)
-	return at, open, false
+	v.app.mu.Unlock()
+	return at, open, at != nil && at.IP == v.line.IP
+}
+
+// lookUp finds a site's addresses, also under www. where the bare name has none.
+func lookUp(site string, ask func(name string) ([]string, error)) (addrs []string, err error) {
+	for _, name := range []string{site, "www." + site} {
+		if addrs, err = ask(name); len(addrs) > 0 {
+			return
+		}
+	}
+	return
 }
 
 // see finds out what one site sees, the way a program goes that is covered now and has no rule of its own.
 func (v viewpoint) see(ctx context.Context, site string) (x Seen) {
-	ctx, cancel := context.WithTimeout(ctx, 14*time.Second)
+	s, whole := v.s, ctx
+	ctx, cancel := context.WithTimeout(whole, 14*time.Second)
 	defer cancel()
-	named := v.on && !v.s.Whole // whoever goes through a proxy gives it the name
+	here := func(ctx context.Context) []string { // as the system finds them
+		list, _ := lookUp(site, func(name string) ([]string, error) { return systemNames(ctx, name) })
+		return list
+	}
 	var wg sync.WaitGroup
 	var ip, loc string
-	var addrs []string
-	var nowhere bool
-	wg.Go(func() { ip, loc = says(ctx, v.s.covered(v.on), site) })
-	wg.Go(func() {
-		if !named {
-			addrs, _ = systemNames(ctx, site)
-			nowhere = len(addrs) == 0
-			return
-		}
-		found, err := v.ask(ctx, site, dns.TypeA)
-		if nowhere = err == nil && len(found) == 0; len(narrowFirst(v.s.Rules, RuleAddress)) > 0 {
-			addrs = found // the core looks names up as well then, see StartLive
-		}
-	})
-	wg.Wait()
-	if v.on {
-		x.Way, x.Why = v.s.way(site, addrs)
+	var addrs, far, found []string
+	var silent error
+	wg.Go(func() { ip, loc = says(ctx, s.covered(v.on), site) })
+	if !v.named {
+		wg.Go(func() { addrs = here(ctx) })
 	}
+	if v.on && !s.Whole {
+		wg.Go(func() { // as the far end finds them
+			far, silent = lookUp(site, func(name string) ([]string, error) { return v.ask(ctx, name, dns.TypeA) })
+		})
+	}
+	wg.Wait()
 	// The rest takes a time of its own: a site that kept silent has used up the other.
-	more, end := context.WithTimeout(context.WithoutCancel(ctx), 6*time.Second)
+	more, end := context.WithTimeout(whole, 6*time.Second)
 	defer end()
+	if len(narrowFirst(s.Rules, RuleAddress)) > 0 { // then the core looks a name up before it takes a way, see StartLive
+		found = far
+	}
+	nowhere := !v.named && len(addrs) == 0
+	if v.on {
+		x.Way, x.Why = s.way(site, addrs)
+	}
+	if v.named {
+		x.Way, x.Why = s.way(site, found)
+		if nowhere = silent == nil && len(far) == 0; x.Way == WayDirect { // the core asks the system then, which knows names that nobody abroad does
+			addrs = here(more)
+			nowhere = len(addrs) == 0
+		}
+	} else if v.on && !s.Whole {
+		if way, _ := s.way(site, found); way != x.Way {
+			x.Named = way
+		}
+	}
 	at, open, own := v.end(x.Way)
 	if ip != "" {
-		six := strings.Contains(ip, ":")
 		x.State, x.Place = SeenSaid, Place{ip, loc}
-		// One of the operator's is enough: on mobile data sites can see different ones of them at the same time.
-		x.Own = identify(ip, loc).Key == v.line.Key || six && loc == v.line.Country && (own || at != nil && loc != at.Country)
-		x.Other = !x.Own && at != nil && (ip != at.IP && !six || loc != at.Country)
+		x.Own = v.isOwn(x.Place, x.Way, at, own)
+		x.Other = !x.Own && at != nil && (ip != at.IP && !strings.Contains(ip, ":") || loc != at.Country)
 	} else {
-		if named && x.Way == WayDirect { // the core asks the system then
-			addrs, _ = systemNames(more, site)
-		}
+		private := slices.ContainsFunc(addrs, func(a string) bool { return within(houses, a) })
 		switch {
 		case nowhere:
 			x.State = SeenNoName
 		case !open:
 			x.State = SeenBlocked
-		case len(addrs) > 0 && !filtered(addrs) && within(prefixes(strings.Join(privateRanges, " ")), addrs[0]):
+		case filtered(addrs) && (!v.on || v.named):
+			x.State, x.Why = SeenBlocked, WhyFilter
+		case private && !filtered(addrs):
 			x.State = SeenHouse
-		case v.s.doubtful(v.on, x.Way, site):
-			if x.Owner = v.ledAway(more, site, addrs); x.Owner != "" {
+		case v.doubtful(x.Way, site):
+			if x.Owner = v.ledAway(more, addrs); x.Owner != "" {
 				x.State = SeenLed
 			}
 		}
@@ -307,45 +367,70 @@ func (v viewpoint) see(ctx context.Context, site string) (x Seen) {
 	return
 }
 
-// doubtful says whether a site's address came from a name server that Rah has not chosen. Some of those, made for people whose country many
-// sites shut out, answer with an address of their own and carry the site themselves. It then sees neither the line's address nor the tunnel's.
-func (s Spec) doubtful(on bool, way, site string) bool {
+// isOwn says whether an address that a site has named is the line's. Any of the operator's counts, because on mobile data sites can see
+// different ones of them at the same time. Not so where the tunnel comes out at the same operator. An IPv6 address tells its country only.
+func (v viewpoint) isOwn(p Place, way string, at *Place, own bool) bool {
 	switch {
-	case !on:
+	case p.IP == v.line.IP:
 		return true
-	case s.IranDirect && under(iranianSites, site): // asked at a server Rah knows
+	case way != WayDirect && v.on && at != nil && p.IP == at.IP:
 		return false
-	case !s.Whole:
+	case strings.Contains(p.IP, ":"):
+		return p.Country == v.line.Country && (own || at != nil && p.Country != at.Country)
+	}
+	return identify(p.IP, p.Country).Key == v.line.Key
+}
+
+// doubtful says whether a site's address came from a name server that Rah has not chosen. None of them leads Iranian sites elsewhere.
+func (v viewpoint) doubtful(way, site string) bool {
+	switch {
+	case under(iranianSites, site):
+		return false
+	case v.named:
 		return way == WayDirect
+	case !v.on || !v.s.Whole:
+		return true
 	}
-	return way == WayDirect && len(s.LineDNS) > 0 || slices.ContainsFunc(s.DNS, func(d NameServer) bool { return d.Direct })
+	return way == WayDirect && len(v.s.LineDNS) > 0 || slices.ContainsFunc(v.s.DNS, func(d NameServer) bool { return d.Direct })
 }
 
-// ledAway names who a site's name leads to when that is not the site, "" when all is well or nobody can tell. It is told by an address in
-// Iran for a site that has none there, because these services stand in the country. Elsewhere it proves nothing that a name server gives
-// other addresses: large sites are at several companies at once.
-func (v viewpoint) ledAway(ctx context.Context, site string, addrs []string) string {
-	addrs = slices.DeleteFunc(slices.Clone(addrs), func(a string) bool { return strings.Contains(a, ":") })
-	if len(addrs) == 0 || filtered(addrs) {
+// ledAway names who carries a site whose name leads to them, "" when all is well. Some name servers in Iran, made for sites that shut the
+// country out, answer with an address of their own and take the traffic along from there. Such a site sees neither the line's address nor
+// the tunnel's.
+func (v viewpoint) ledAway(ctx context.Context, addrs []string) string {
+	i := slices.IndexFunc(addrs, func(a string) bool { return !strings.Contains(a, ":") })
+	if i < 0 || !slices.Contains(v.own, addrs[i]) && !(identify(addrs[i], "").iranian() && v.carrier(ctx, addrs[i])) {
 		return ""
 	}
-	if slices.ContainsFunc(v.own, func(d string) bool { return slices.Contains(addrs, d) }) {
-		return first(ownerOf(ctx, v.ask, addrs[0]), addrs[0]) // the name server gives its own
-	}
-	inIran := func(a string) bool { return identify(a, "").iranian() }
-	if !inIran(addrs[0]) {
-		return ""
-	}
-	if real, err := v.ask(ctx, site, dns.TypeA); err != nil || len(real) == 0 || slices.ContainsFunc(real, inIran) {
-		return ""
-	}
-	return identify(addrs[0], "").Name
+	return first(ownerOf(ctx, v.ask, addrs[i]), addrs[i])
 }
 
-// exit is where a way through a tunnel comes out, nil while that is not known, and whether anything gets through it at all.
+// carrier says whether somebody at an address takes along what is meant for others: two companies that have nothing to do with each other
+// show their certificates there.
+func (v viewpoint) carrier(ctx context.Context, addr string) bool {
+	if yes, ok := v.tried.Load(addr); ok {
+		return yes.(bool)
+	}
+	var shown atomic.Int32
+	pool(ctx, 2, []string{"www.google.com", "github.com"}, func(name string) {
+		c, err := v.raw(ctx, "tcp", net.JoinHostPort(addr, "443"))
+		if err != nil {
+			return
+		}
+		defer c.Close()
+		if tls.Client(c, &tls.Config{ServerName: name}).HandshakeContext(ctx) == nil {
+			shown.Add(1)
+		}
+	})
+	if ctx.Err() == nil {
+		v.tried.Store(addr, shown.Load() == 2)
+	}
+	return shown.Load() == 2
+}
+
+// exit is where a way through a tunnel comes out, nil while that is not known, and whether anything gets through it at all. Call with mu
+// held.
 func (a *App) exit(way string) (at *Place, open bool) {
-	a.mu.Lock()
-	defer a.mu.Unlock()
 	switch s := a.sides[way]; {
 	case way == WayTunnel || s.state == SideMain:
 		return a.there, true
@@ -357,7 +442,8 @@ func (a *App) exit(way string) (at *Place, open bool) {
 	return nil, true
 }
 
-// covered is how programs connect that the connection covers: like any, because of the virtual card, or through the local proxy.
+// covered is how programs connect that the connection covers: like any, because of the virtual card, or through the local proxy. To one
+// that speaks SOCKS5 many bring an address, as curl does with socks5://.
 func (s Spec) covered(on bool) dialFunc {
 	switch d := s.Door; {
 	case !on || s.Whole:
@@ -368,7 +454,16 @@ func (s Spec) covered(on bool) dialFunc {
 		return connectDial(net.JoinHostPort("127.0.0.1", strconv.Itoa(d.Port)), d.User, d.Pass)
 	default:
 		x, _ := proxy.SOCKS5("tcp", net.JoinHostPort("127.0.0.1", strconv.Itoa(d.Port)), &proxy.Auth{User: d.User, Password: d.Pass}, nil)
-		return x.(proxy.ContextDialer).DialContext
+		return func(ctx context.Context, network, to string) (net.Conn, error) {
+			if name, port, err := net.SplitHostPort(to); err == nil && !isIP(name) {
+				addrs, err := systemNames(ctx, name)
+				if err != nil {
+					return nil, err
+				}
+				to = net.JoinHostPort(addrs[0], port)
+			}
+			return x.(proxy.ContextDialer).DialContext(ctx, network, to)
+		}
 	}
 }
 
@@ -452,8 +547,12 @@ func under(names []string, site string) bool {
 	})
 }
 
+// houses are the networks nobody reaches from outside.
+var houses = prefixes(strings.Join(privateRanges, " "))
+
 // way says where a site's traffic goes for a program without a rule of its own, and why when that is past the tunnel: in the order in
-// which StartLive gives the core its rules. addrs is where the program connects to, empty where it only gives the name.
+// which StartLive gives the core its rules. addrs are the site's addresses where the rules get to see them. Programs take any of them, so
+// one is enough for a rule.
 func (s Spec) way(site string, addrs []string) (way, why string) {
 	wrong := filtered(addrs) // the filter's own answer leads into the tunnel, where the server reads the name
 	for _, g := range narrowFirst(s.Rules, RuleSite) {
@@ -467,27 +566,37 @@ func (s Spec) way(site string, addrs []string) (way, why string) {
 	if wrong {
 		return WayTunnel, ""
 	}
-	if i := slices.IndexFunc(addrs, func(a string) bool { return !strings.Contains(a, ":") }); i >= 0 {
-		at := addrs[i]
-		for _, g := range narrowFirst(s.Rules, RuleAddress) {
-			if slices.ContainsFunc(g.names, func(n string) bool { return n == at || strings.Contains(n, "/") && within(prefixes(n), at) }) {
-				return g.way, WhyRule
-			}
-		}
-		if within(prefixes(strings.Join(privateRanges, " ")), at) {
-			return WayDirect, WhyHouse
-		}
-		if s.IranDirect && identify(at, "").iranian() {
-			return WayDirect, WhyIran
+	in := func(ranges []netip.Prefix) bool {
+		return slices.ContainsFunc(addrs, func(a string) bool { return within(ranges, a) })
+	}
+	for _, g := range narrowFirst(s.Rules, RuleAddress) {
+		if in(spans(g.names)) {
+			return g.way, WhyRule
 		}
 	}
 	switch {
-	case s.IranDirect && under(iranianSites, site):
+	case in(houses):
+		return WayDirect, WhyHouse
+	case slices.ContainsFunc(s.DNS, func(d NameServer) bool { return d.Direct && slices.Contains(addrs, d.Addr) }):
+		return WayDirect, WhyDNS
+	case s.IranDirect && (under(iranianSites, site) || slices.ContainsFunc(addrs, func(a string) bool { return identify(a, "").iranian() })):
 		return WayDirect, WhyIran
 	case s.RestDirect:
 		return WayDirect, WhyRest
 	}
 	return WayTunnel, ""
+}
+
+// spans reads the places of rules for addresses: single ones and ranges.
+func spans(names []string) (out []netip.Prefix) {
+	for _, n := range names {
+		if p, err := netip.ParsePrefix(n); err == nil {
+			out = append(out, p)
+		} else if a, err := netip.ParseAddr(n); err == nil {
+			out = append(out, netip.PrefixFrom(a, a.BitLen()))
+		}
+	}
+	return
 }
 
 // ---- whose an address is ----

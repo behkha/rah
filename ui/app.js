@@ -636,23 +636,25 @@ function tiles() {
 let seeOpen = "";
 const routeName = way => way === "tunnel" ? "the main tunnel" : S.tunnels.find(t => t.way === way)?.name ?? "a tunnel";
 function sight(x) { // the words on the right, those below, and more when it is open
-  const where = x.own ? "your own address" : x.ip || `the address of ${routeName(x.way)}`, whose = x.owner ? `, ${x.owner}` : "";
+  const where = x.own ? "your own address" : x.ip || `the address of ${routeName(x.way)}`, whose = x.owner ? `, ${x.owner}` : "", inside = !!x.way && x.way !== "direct";
   const [right, below] = {
     asking: ["…", "Asking"], said: [land(x.country), `Sees ${where}${whose}`], should: [land(x.country), `Should see ${where}${whose}`],
-    led: ["Not known", `Your DNS server leads it to ${x.owner}`], blocked: ["Nothing", "It gets nothing from you"], house: ["At home", "It is in your own network"], noname: ["No answer", "This name leads nowhere"],
+    led: ["Not known", `Your DNS server leads it to ${x.owner}`], blocked: ["Nothing", "It gets nothing from you"], house: inside ? ["Not known", `It is in the network behind ${routeName(x.way)}`] : ["At home", "It is in your own network"], noname: ["No answer", "No address was found for it"],
   }[x.state] ?? ["", "Not checked yet"];
   const more = [];
   if (x.state === "said" || x.state === "should") {
     if (x.own && x.ip) more.push(`Your own address is ${x.ip}.`);
-    more.push(!x.way ? "Rah is not connected." : x.way !== "direct" ? `Goes through ${routeName(x.way)}.` : { iran: "Skips the tunnel, as Iranian sites do.", rule: "Skips the tunnel by your rule.", rest: "Skips the tunnel, like everything without a rule." }[x.why] ?? "Skips the tunnel.");
-    if (x.other) more.push(x.way && x.way !== "direct" ? `That is not where ${routeName(x.way)} comes out: your server or your DNS server sends it another way.` : "That is not your own address: your DNS server or your operator sends it another way.");
+    more.push(!x.way ? "Rah is not connected." : inside ? `Goes through ${routeName(x.way)}.` : { iran: "It is reached inside Iran, so it skips the tunnel.", rule: "Skips the tunnel by your rule.", rest: "Skips the tunnel, like everything without a rule." }[x.why] ?? "Skips the tunnel.");
+    if (x.other) more.push(inside ? `That is not where ${routeName(x.way)} comes out: your server or your DNS server sends it another way.` : "That is not your own address: your DNS server or your operator sends it another way.");
     more.push(x.state === "said" ? "The site says so itself." : "The site does not say what it sees.");
-  } else if (x.state === "led") more.push(`It answers with an address that is not the site’s own. Whoever is there takes your traffic along, so Rah cannot tell what the site sees.${x.way && S.mode === "vpn" ? " DNS on Automatic ends that." : ""}`);
-  else if (x.state === "blocked") more.push(x.why === "rule" && x.way === "block" ? "Blocked by your rule." : `${routeName(x.way)} finds no way through.`);
+  } else if (x.state === "led") more.push(`It answers with an address that is not the site’s own. Whoever is there takes your traffic along, so Rah cannot tell what the site sees.${x.way && S.mode === "vpn" && S.dns && x.why !== "rule" ? " DNS on Automatic ends that." : ""}`);
+  else if (x.state === "blocked") more.push(x.why === "filter" ? "The filter on this line stops it." : x.way === "block" ? "Blocked by your rule." : `${routeName(x.way)} finds no way through.`);
+  if (x.named) more.push(`A program that leaves the name to the proxy, as with socks5h://, ${x.named === "direct" ? "skips the tunnel" : x.named === "block" ? "gets nothing through" : `goes through ${routeName(x.named)}`}.`);
   return [right, below, more.join(" ")];
 }
 function sees() {
   const list = S.sites ?? [], asking = list.filter(x => x.state === "asking").length, done = list.filter(x => x.state && x.state !== "asking"), old = done.some(x => x.old), own = done.filter(x => x.own).length;
+  const known = done.filter(x => ["said", "should", "blocked"].includes(x.state)).length, unsure = done.filter(x => x.state === "led" || x.state === "house" && x.way && x.way !== "direct").length;
   const line = x => {
     const [right, below, more] = sight(x), open = seeOpen === x.site, f = el("span", "flag"), name = x.ip && land(x.country);
     f.classList.toggle("none", !name); if (name) f.style.backgroundImage = `url(flags/${x.country.toLowerCase()}.svg)`;
@@ -660,15 +662,19 @@ function sees() {
     b.setAttribute("aria-expanded", open); b.append(f, el("span", "n", x.name), el("span", "", right), el("span", "w", below));
     return open ? [b, ...(more ? [el("p", "how", more)] : []), el("div", "acts", button("sbtn", "Remove", () => { seeOpen = ""; act("removesite", { key: x.site }); }))] : [b];
   };
-  // Any page can read these two, whatever way it is reached. A clock that does not fit the country gives the person away.
+  // Pages can read these two, whatever way they are reached. A clock that does not fit the country gives the person away.
   const zone = Intl.DateTimeFormat().resolvedOptions().timeZone, at = (S.phase === "on" ? S.there : S.here)?.country;
   let odd = false; try { const l = new Intl.Locale("und", { region: at }), zones = l.getTimeZones?.() ?? l.timeZones; odd = !!zones?.length && !zones.includes(zone); } catch { }
-  const tongues = [...new Set(navigator.languages.map(l => new Intl.DisplayNames(["en"], { type: "language" }).of(l.split("-")[0])))].join(", ");
-  const facts = [el("h3", "", "Every site can also read"), el("div", "row", el("span", "", "Your clock"), el("span", `v${odd ? " odd" : ""}`, `${zone.split("/").at(-1).replaceAll("_", " ")}${odd ? `, not ${land(at)}` : ""}`)), el("div", "row", el("span", "", "Your languages"), el("span", "v", tongues))];
+  const tongues = [...new Set([...navigator.languages, ...S.tongues ?? []].map(l => new Intl.DisplayNames(["en"], { type: "language" }).of(l.split("-")[0])))].join(", ");
+  const facts = [el("h3", "", "Browsers also tell them"), el("div", "row", el("span", "", "Your clock"), el("span", `v${odd ? " odd" : ""}`, `${zone.split("/").at(-1).replaceAll("_", " ")}${odd ? `, not ${land(at)}` : ""}`)), el("div", "row", el("span", "", "Your languages"), el("span", "v", tongues))];
   $("seelist").classList.toggle("old", old);
   keep($("seelist"), () => $("seelist").replaceChildren(...list.flatMap(line), ...facts));
   const connecting = S.phase === "connecting"; // what is seen then is about to change
-  text("seesaid", !online() ? "There is no internet at the moment." : connecting ? "Rah is connecting." : asking ? `${done.length} of ${list.length} checked` : old ? "Your connection has changed since." : done.length ? `${own ? own : "None"} of ${done.length} see${own === 1 || !own ? "s" : ""} your own address.` : "");
+  const whom = S.phase !== "on" ? "" : { browsers: "From browsers, ", proxy: "Through the proxy, " }[S.covers] ?? "";
+  text("seesaid", !online() ? "There is no internet at the moment." : connecting ? "Rah is connecting." : asking ? `${done.length} of ${list.length} checked` : old ? "Your connection has changed since." : !done.length ? "" : [
+    known && `${whom}${own || (whom ? "none" : "None")} of ${known} see${own > 1 ? "" : "s"} your own address.`, unsure && `${unsure} ${unsure > 1 ? "are" : "is"} not known.`,
+    S.phase === "on" && S.rules.some(r => r.kind === "app") && "Apps with a rule of their own can differ.",
+  ].filter(Boolean).join(" "));
   $("dosee").disabled = !!asking || !list.length || !online() || connecting; text("dosee", asking ? "Checking…" : done.length ? "Check again" : list.length ? `Check ${list.length} site${list.length === 1 ? "" : "s"}` : "Check");
 }
 $("dosee").onclick = () => act("see");

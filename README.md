@@ -69,14 +69,17 @@ Closing the window leaves the connection on. Rah stays in the menu bar on a Mac 
 ![What eight sites see: the server's address in Germany, and the own one on an Iranian site. The addresses are examples.](docs/sites.png)
 
 Add as many sites as you like and click **Check**. Every row tells the country and the address that site sees, and whose address it is: your
-operator’s, or that of the company your server stands at.
+operator’s, or that of the company your server stands at. It holds for the programs that Rah covers, without those that have a rule of their
+own.
 
 - *Sees*: the site says so itself. Those behind Cloudflare can, about one in four.
 - *Should see*: the others do not tell. Rah knows it from the way your traffic to them takes. Click a row for that way.
 - *Your DNS server leads it to …*: some name servers, made for sites that shut Iran out, answer with an address of their own and carry your
   traffic from there. Rah cannot tell what the site sees then. With **DNS** on **Automatic** it goes through the tunnel like all others.
-- Your clock and your languages can be read by every site, whatever way you take. A clock in Tehran beside an address in Germany stands out,
-  and the page says so.
+- In the mode **Proxy** a program that looks names up itself, as with `socks5://`, can reach a site another way than one that leaves the name
+  to the proxy, as with `socks5h://`. The rows are about the first kind. Where the second goes elsewhere, a click on the row says so.
+- Browsers also tell every site your clock and your languages, whatever way you take. A clock in Tehran beside an address in Germany stands
+  out, and the page says so.
 - The check opens one page at each site and looks up its name, so the sites on the list know that somebody asked. Without a connection your
   operator can see which ones.
 
@@ -142,7 +145,7 @@ it, or nowhere. Each way is a group. Add to it what should go there, or click an
   to see that the connection works. A ping opens that page at Google through each config. After
   connecting, and when you look at the window later on, it asks Cloudflare through the tunnel where it comes out, looks up a made-up name
   and asks bash.ws, or else ip-api.com, whose servers came with the question. Whose address a site sees it looks up in Team Cymru’s public
-  list, over Cloudflare’s name servers. Once a day it asks GitHub for the
+  list, over Cloudflare’s name servers, or without a connection over Google’s, unencrypted. Once a day it asks GitHub for the
   newest version of itself, through your config while it is connected. Each extra tunnel is checked the same way every 15 seconds.
 - If the connection drops or a site stays dead, `rah.log` in the folder of your links (see [Remove it](#remove-it)) says what
   happened. It holds no links, keys, server addresses or visited sites, so you can send it to whoever helps you.

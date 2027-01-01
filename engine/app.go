@@ -92,6 +92,7 @@ type App struct {
 	rechecks  time.Time
 	subsTry   time.Time
 	update    *update
+	tongues   []string // what browsers can tell sites about the person's languages
 	hello     *Note    // what to tell once at the first start after an update
 	before    []string // where the version before this one lies until this one has run for a while
 }
@@ -157,6 +158,7 @@ func (a *App) Run(ctx context.Context, resume bool) {
 		a.phase = a.rest()
 	})
 	go a.findUpdate()
+	go func() { l := languages(); a.set(func() { a.tongues = l }) }()
 	go a.keep(ctx)
 	a.watchLine(ctx)
 }
@@ -339,7 +341,15 @@ func (a *App) lookAt(ctx context.Context, line Line) {
 	if news {
 		note("line: %s, %d name servers of its own, looked at in %.1f s", whose(id, reach), len(own), took.Seconds())
 		if reach == ReachWorld {
-			a.reload(ctx, true)
+			if a.reload(ctx, noNames); a.placed() { // the addresses from before do for a start. Looking them up can take seconds
+				go func() {
+					if a.reload(ctx, allNames) && a.State().Phase != On { // a server has another one by now
+						a.nudge()
+					}
+				}()
+			} else {
+				a.reload(ctx, allNames)
+			}
 		}
 		a.nudge()
 	}
@@ -391,20 +401,30 @@ func whose(id Identity, reach Reach) string {
 	return id.Name + " (" + key + ")"
 }
 
-// reload groups the stored links into configs, looking up server names on the current line. Without lookUp the answers from
-// before count, and the list is right at once.
-func (a *App) reload(ctx context.Context, lookUp bool) {
+// Which of the servers' names reload looks up.
+const (
+	noNames  = iota // the answers from before count, and the list is right at once
+	newNames        // those nobody has asked for on this line
+	allNames
+)
+
+// reload groups the stored links into configs, looking up server names on the current line. It says whether a config leads to another
+// address than before.
+func (a *App) reload(ctx context.Context, which int) (moved bool) {
 	a.load.Lock()
 	defer a.load.Unlock()
 	a.mu.Lock()
 	var plain dialFunc
-	if lookUp && a.plain != nil && a.known && a.reach == ReachWorld {
+	if which != noNames && a.plain != nil && a.known && a.reach == ReachWorld {
 		plain = a.plain.Dial
 	}
 	a.mu.Unlock()
 	links := a.store.configs()
 	if plain != nil {
-		a.names = serverNames(ctx, links, plain)
+		if which == allNames {
+			a.names = nil
+		}
+		a.names = serverNames(ctx, links, plain, a.names)
 	}
 	configs := gather(links, a.names, a.store.resolved())
 	a.store.change(func(d *data) {
@@ -414,7 +434,22 @@ func (a *App) reload(ctx context.Context, lookUp bool) {
 			}
 		}
 	})
-	a.set(func() { a.take(configs); a.now = a.standing() })
+	a.set(func() {
+		moved = slices.ContainsFunc(configs, func(c *Config) bool {
+			was := a.config(c.Key)
+			return was != nil && !slices.Equal(slices.Sorted(slices.Values(was.Addrs)), slices.Sorted(slices.Values(c.Addrs)))
+		})
+		a.take(configs)
+		a.now = a.standing()
+	})
+	return
+}
+
+// placed says whether the address of every config is known, or any will do because it goes through Cloudflare.
+func (a *App) placed() bool {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return !slices.ContainsFunc(a.configs, func(c *Config) bool { return !c.Front && len(c.Addrs) == 0 })
 }
 
 // standing is what the window shows for this network: the running route, else the best remembered one. Call with mu held.

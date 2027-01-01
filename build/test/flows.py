@@ -147,6 +147,7 @@ if HALF == "wishes":
     do("connect")
     threading.Thread(target=lambda: do("add", text=DEAD)).start()
     connected("configs change while connecting")
+    until(lambda s: any(c["name"] == "nobody" for c in s["configs"]), 15)  # on a line that cuts resolvers off adding takes a moment
     key = nobody()
     off()
     do("find", keys=[key])

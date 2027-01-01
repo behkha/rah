@@ -13,7 +13,7 @@ func LabPass(text string) {
 	links, _ := ParseLinks(text)
 	line, _ := CurrentLine()
 	pw, _ := plainWay(line)
-	configs := gather(links, serverNames(context.Background(), links, pw.Dial), nil)
+	configs := gather(links, serverNames(context.Background(), links, pw.Dial, nil), nil)
 	for round := range 3 {
 		t0 := time.Now()
 		s := newSearch(line, pw.Dial, configs, Network{}, nil, false)

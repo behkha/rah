@@ -52,8 +52,8 @@ func land(name string) string {
 	return first(found...)
 }
 
-// serverNames looks up the servers of links that go by a name.
-func serverNames(ctx context.Context, links []*Link, plain dialFunc) map[string][]string {
+// serverNames looks up the servers of links that go by a name, without those in known, which were asked for before.
+func serverNames(ctx context.Context, links []*Link, plain dialFunc, known map[string][]string) map[string][]string {
 	type answer struct {
 		name  string
 		addrs []string
@@ -61,6 +61,10 @@ func serverNames(ctx context.Context, links []*Link, plain dialFunc) map[string]
 	names, ch, n := map[string][]string{}, make(chan answer), 0
 	for _, l := range links {
 		if _, seen := names[l.Address]; isIP(l.Address) || seen {
+			continue
+		}
+		if list, asked := known[l.Address]; asked {
+			names[l.Address] = list
 			continue
 		}
 		names[l.Address] = nil
