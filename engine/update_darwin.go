@@ -19,6 +19,8 @@ import (
 // installer is the file on GitHub for this system.
 const installer = "Rah.dmg"
 
+const thisOne = "this Mac"
+
 var errByHand = errors.New("Rah could not take its own place here. Quit it, then drag the new one to Applications in the window that is open")
 
 // errUnfit says why a version stays out. By hand it would not run here either.
@@ -59,22 +61,27 @@ func bundle() (string, error) {
 	return app + ".app", nil
 }
 
-const besideOld = ".rah-before-"
+const (
+	besideOld = ".rah-before-" // a folder with the version before, beside the app
+	goneOld   = ".rah-gone-"   // the same when nobody needs it any more
+	runsFile  = "runs"         // in it, the process number of the new version
+)
 
-// follow outlives this program. It waits for its end and opens the new version, which throws the old one away once it has run for a while
-// (proven). Where the new one ends before that, or never shows, the old one gets its place back and is opened again. It then finds the new
-// one lying where it lay itself, see leftBehind.
+// follow outlives this program. It waits for its end and opens the new version, which leaves its process number with the old one (leftBehind)
+// and throws that away once it has run for a while (proven). Where the new one ends before that, or never shows, the old one gets its place
+// back and is opened again. It then finds the new one lying where it lay itself. Not by the program's place: ps writes letters that are not
+// English in its own way.
 const follow = `app=$2 old=$3 seen=
-runs() { ps -axo comm= | grep -Fxq "$app/Contents/MacOS/Rah"; }
-while kill -0 "$1" 2>/dev/null; do sleep 0.2; done
+runs() { read -r p < "$old/` + runsFile + `" && kill -0 "$p"; }
+while kill -0 "$1"; do sleep 0.2; done
 /usr/bin/open "$app"
 for i in $(seq 40); do
 	sleep 1
 	[ -d "$old" ] || exit 0
-	if runs; then seen=1; elif [ "$seen" ] || [ $i -gt 15 ]; then break; fi
+	if runs; then seen=1; elif [ "$seen" ] || [ $i -gt 25 ]; then break; fi
 done
 runs && exit 0
-mv "$app" "$old/new.app"
+[ -d "$old" ] && mv "$app" "$old/new.app"
 [ -e "$app" ] || { mv "$old/Rah.app" "$app" && /usr/bin/open "$app"; }`
 
 // takePlace exchanges this app for the one in a disk image, in one step: at no moment is there none.
@@ -156,18 +163,42 @@ func takePlace(image, version string) error {
 	return nil
 }
 
-// leftBehind finds where an update has put the version before this one. back is a newer one that had to make way again, because it did not
-// stay open.
-func leftBehind() (folders []string, back string) {
+// leftBehind finds where an update has put the version before this one, and says there that this one runs. back is a newer one that had to
+// make way again, because it did not stay open.
+func leftBehind(string) (folders []string, back string) {
 	app, err := bundle()
 	if err != nil {
 		return
 	}
-	folders, _ = filepath.Glob(filepath.Join(filepath.Dir(app), besideOld+"*"))
-	for _, d := range folders {
-		if v, err := exec.Command("/usr/bin/plutil", "-extract", "CFBundleShortVersionString", "raw", "-o", "-", filepath.Join(d, "new.app/Contents/Info.plist")).Output(); err == nil {
-			back = string(bytes.TrimSpace(v))
+	dir := filepath.Dir(app)
+	list, _ := os.ReadDir(dir)
+	for _, e := range list {
+		d := filepath.Join(dir, e.Name())
+		switch i, err := os.Lstat(d); {
+		case err != nil || !i.IsDir() || int(i.Sys().(*syscall.Stat_t).Uid) != os.Getuid(): // or another person's, who updates at the moment
+		case strings.HasPrefix(e.Name(), goneOld):
+			os.RemoveAll(d)
+		case strings.HasPrefix(e.Name(), besideOld):
+			folders = append(folders, d)
+			if v, err := exec.Command("/usr/bin/plutil", "-extract", "CFBundleShortVersionString", "raw", "-o", "-", filepath.Join(d, "new.app/Contents/Info.plist")).Output(); err == nil {
+				back = string(bytes.TrimSpace(v))
+			} else {
+				os.WriteFile(filepath.Join(d, runsFile), []byte(strconv.Itoa(os.Getpid())+"\n"), 0o600)
+			}
 		}
+	}
+	return
+}
+
+// setAside takes the folders from follow, each in one step. They can be deleted in any time after that.
+func setAside(folders []string) (gone []string) {
+	for _, d := range folders {
+		to := filepath.Join(filepath.Dir(d), goneOld+strings.TrimPrefix(filepath.Base(d), besideOld))
+		if err := os.Rename(d, to); err != nil {
+			note("update: the other version is still there: %v", err)
+			continue
+		}
+		gone = append(gone, to)
 	}
 	return
 }

@@ -94,7 +94,7 @@ type App struct {
 	update    *update
 	tongues   []string // what browsers can tell sites about the person's languages
 	hello     *Note    // what to tell once at the first start after an update
-	before    []string // where the version before this one lies until this one has run for a while
+	before    []string // what shows that the version before this one is still there, see leftBehind
 }
 
 // NewApp opens the store in dir. Nothing on the computer is touched before Run.

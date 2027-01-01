@@ -22,25 +22,28 @@ function app(at, exe, version = "1.0") {
   writeFileSync(join(at, "Contents/Info.plist"), `<?xml version="1.0" encoding="UTF-8"?><!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd"><plist version="1.0"><dict><key>CFBundleIdentifier</key><string>app.rah.try</string><key>CFBundleExecutable</key><string>Rah</string><key>CFBundlePackageType</key><string>APPL</string><key>CFBundleShortVersionString</key><string>${version}</string><key>LSMinimumSystemVersion</key><string>13.0</string><key>LSUIElement</key><true/></dict></plist>`);
   run("codesign", ["--force", "--sign", "-", "--identifier", "app.rah.try", at]);
 }
-// What the new version does when it is started.
-const throwsAway = `old, _ := filepath.Glob(filepath.Join(beside, ".rah-before-*")); for _, d := range old { os.RemoveAll(d) }; time.Sleep(6 * time.Second)`;
+// What the new version does when it is started. With "says" and "throwsAway" it does what engine/update_darwin.go does, only sooner.
+const says = `here := strconv.Itoa(os.Getpid()) + "\\n"; for _, d := range old { os.WriteFile(filepath.Join(d, "runs"), []byte(here), 0o600) }`;
+const throwsAway = `for _, d := range old { os.Rename(d, filepath.Join(beside, ".rah-gone")); os.RemoveAll(filepath.Join(beside, ".rah-gone")) }; time.Sleep(6 * time.Second)`;
 const kinds = {
-  good: `time.Sleep(3 * time.Second); ${throwsAway}`, // as engine/update.go does it, only sooner
-  hand: throwsAway,
-  bad: "time.Sleep(3 * time.Second)", // it opens and falls over a moment later
+  good: `${says}; time.Sleep(3 * time.Second); ${throwsAway}`,
+  hand: `${says}; ${throwsAway}`,
+  bad: `${says}; time.Sleep(3 * time.Second)`, // it opens and falls over a moment later
   gone: "", // it falls over at once
   dead: "", // it cannot run at all, and does not get as far as this
 };
 function dummy(kind) {
   const dir = join(tmp, kind); mkdirSync(dir);
   writeFileSync(join(dir, "main.go"), `package main
-import ("fmt"; "os"; "path/filepath"; "time")
+import ("fmt"; "os"; "path/filepath"; "strconv"; "strings"; "time")
 var _, _ = fmt.Println, time.Now
 func main() {
 	if len(os.Args) > 1 && os.Args[1] == "version" { ${kind === "dead" ? "os.Exit(3)" : `fmt.Println("${version}")`}; return }
 	self, _ := os.Executable()
 	beside := filepath.Join(filepath.Dir(self), "../../..")
-	os.WriteFile(filepath.Join(beside, "ran"), nil, 0o600)
+	os.WriteFile(filepath.Join(beside, "ran"), []byte(strconv.Itoa(os.Getpid())), 0o600)
+	var old []string
+	list, _ := os.ReadDir(beside); for _, e := range list { if strings.HasPrefix(e.Name(), ".rah-before-") { old = append(old, filepath.Join(beside, e.Name())) } }
 	${kinds[kind]}
 }`);
   run("go", ["build", "-o", join(dir, "exe"), join(dir, "main.go")]);
@@ -85,12 +88,22 @@ async function once(kind, image, port, folder) {
     const now = p.ended && sha(exe);
     check(`${kind}: another version stands in its place when it ends`, !!p.ended && now !== before, `${((p.ended - t0) / 1000).toFixed(1)} s after the click`);
     if (kind === "bad" || kind === "gone") {
-      for (let i = 0; i < 60 && sha(exe) !== before; i++) await sleep(500);
+      for (let i = 0; i < 90 && sha(exe) !== before; i++) await sleep(500);
       check(`${kind}: it did start, and the one before is back because it did not stay`, existsSync(join(folder, "ran")) && sha(exe) === before, `${Math.round((Date.now() - p.ended) / 1000)} s later`);
       await sleep(1500); p = start(); s = await until(s => s.note, 10);
       check(`${kind}: which says so and tidies up`, /^Rah 99\.0\.0 did not stay open on this Mac/.test(s?.note?.text) && !left().length, s?.note?.text); p.kill();
     } else {
-      const lives = () => run("ps", ["-axo", "comm="]).split("\n").includes(exe);
+      const pid = () => { try { return Number(real ? run("ps", ["-axo", "pid=,comm="]).split("\n").find(l => l.endsWith(` ${exe}`))?.trim().split(" ")[0] : readFileSync(join(folder, "ran"), "utf8")); } catch { } };
+      const lives = () => { try { return !!pid() && process.kill(pid(), 0); } catch { return false; } };
+      if (kind === "quit") { // the person ends it right after the update, before it has thrown the old one away
+        for (let i = 0; i < 100 && !lives(); i++) await sleep(100);
+        await sleep(2500); const had = left().length; run(exe, ["--quit"]);
+        for (let i = 0; i < 100 && lives(); i++) await sleep(100);
+        await sleep(5000);
+        check("quit: whoever quits it right after keeps the new version, and it stays closed", had === 1 && !lives() && !left().length && now === sha(exe) && sha(exe) === sha("dist/Rah.app/Contents/MacOS/Rah"), `${had} before, ${left().length} after, ${lives() ? "open" : "closed"}`);
+        run("codesign", ["--verify", "--deep", "--strict", at]);
+        site.close(); return;
+      }
       let first = 0; for (let i = 0; i < 400 && !(lives() && !left().length); i++) { if (!first && lives()) first = Date.now(); await sleep(100); }
       check(`${kind}: it is open again, and in the end nothing of the old one is left`, lives() && !left().length, `open ${(((first || Date.now()) - p.ended) / 1000).toFixed(1)} s after the end of the old one, tidy after ${((Date.now() - p.ended) / 1000).toFixed(1)} s`);
       if (real) check("real: it is the one from the image", now === sha("dist/Rah.app/Contents/MacOS/Rah"));
@@ -109,8 +122,11 @@ let built; const asksHere = port => {
 if (real) {
   run("cp", [asksHere(9881), "/Applications/Rah.app/Contents/MacOS/Rah"]); run("codesign", ["--force", "--sign", "-", "--identifier", "app.rah", "/Applications/Rah.app"]);
   await once("real", resolve("dist/Rah.dmg"), 9881, "/Applications");
+  run("/Applications/Rah.app/Contents/MacOS/Rah", ["--quit"]); await sleep(4000);
+  run("cp", [asksHere(9882), "/Applications/Rah.app/Contents/MacOS/Rah"]); run("codesign", ["--force", "--sign", "-", "--identifier", "app.rah", "/Applications/Rah.app"]);
+  await once("quit", resolve("dist/Rah.dmg"), 9882, "/Applications");
 } else {
-  await Promise.all(Object.keys(kinds).map((kind, i) => { const folder = join(tmp, `place-${kind}`); app(join(folder, "Rah.app"), asksHere(8881 + i)); return once(kind, dummy(kind), 8881 + i, folder); }));
+  await Promise.all(Object.keys(kinds).map((kind, i) => { const folder = join(tmp, kind === "good" ? 'جای [خوب] "Zoë" $1' : `place-${kind}`); app(join(folder, "Rah.app"), asksHere(8881 + i)); return once(kind, dummy(kind), 8881 + i, folder); }));
 }
 rmSync(tmp, { recursive: true, force: true });
 console.log(failed ? `${failed} checks failed` : "all checks passed");

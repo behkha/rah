@@ -336,8 +336,12 @@ try {
   check("the installer has put the real program there without a click", !!down && sum() === real, sum() === real ? "" : "another one is there");
   check("which is open again, and connected as before", !!again, down && again ? `offline for about ${Math.round((again - down) / 1000)} s` : `app ${old}, now ${mine() || "none"}, card ${card()}`);
   await sleep(4000); screen("7-again");
-  check("and nothing of the installer is left on the screen", ps("(Get-Process Rah-Setup -ErrorAction SilentlyContinue).Id") === "");
+  check("and nothing of the installer is left on the screen", ps("(Get-Process Rah-Setup -ErrorAction SilentlyContinue | Where-Object MainWindowHandle -ne 0).Id") === "");
   check("and the helper is back", !!again && /Running/.test(ps("(Get-Service RahHelper).Status")));
+
+  const program = "C:/Program Files/Rah", over = () => !existsSync(`${program}/Rah-old.exe`) && !existsSync(`${program}/Rah-new.exe`) && !existsSync(`${process.env.APPDATA}/Rah/updating`);
+  for (let i = 0; i < 90 && !(over() && ps("(Get-Process Rah-Setup -ErrorAction SilentlyContinue).Id") === ""); i++) await sleep(500);
+  check("once it has run for a while, nothing is left of the old version and of the installer", over() && ps("(Get-Process Rah-Setup -ErrorAction SilentlyContinue).Id") === "", `${Math.round((Date.now() - again) / 1000)} s later`);
 
   // Between the check of the installer and its start Rah holds the file like this (engine/update_windows.go). Nobody may exchange a folder above it.
   const held = ps(`$d = Join-Path $env:TEMP 'rah-held'; New-Item -ItemType Directory "$d\\a\\b" -Force | Out-Null; 'x' > "$d\\a\\b\\c"; $f = [IO.File]::Open("$d\\a\\b\\c", 'Open', 'Read', 'Read'); try { Rename-Item "$d\\a" away -ErrorAction Stop; 'moved' } catch { 'held' }; $f.Close(); try { Rename-Item "$d\\a" away -ErrorAction Stop; 'moved' } catch { 'held' }; Remove-Item $d -Recurse -Force`);
@@ -346,6 +350,17 @@ try {
   // A new version that does not start here: another program of Windows in its place.
   const now = mine(), end = ps(`(Start-Process '${dir}/Rah-bad.exe' -ArgumentList '/S' -Wait -PassThru).ExitCode`);
   check("a version that does not start here changes nothing", end === "2" && now && mine() === now && sum() === real && card() === "Up" && !existsSync("C:/Program Files/Rah/Rah-new.exe"), `exit ${end}, app ${now}, now ${mine()}, card ${card()}`);
+  // And one that starts and falls over after three seconds.
+  ps(`Start-Process '${dir}/Rah-falls.exe' -ArgumentList '/UPDATE'`); let fell = 0, back2 = 0;
+  for (const t0 = Date.now(); Date.now() - t0 < 150000 && !back2;) {
+    const have = sum(); if (have && have !== real) fell ||= Date.now();
+    if (fell && have === real && await later(cardIs) === "Up") back2 = Date.now();
+    await sleep(300);
+  }
+  check("a version that falls over makes way for the one before, which is connected again", !!back2, back2 ? `${Math.round((back2 - fell) / 1000)} s after it took the place` : `app ${mine() || "none"}, real ${sum() === real}, card ${card()}`);
+  await sleep(1500);
+  check("and says so", rahlog().includes("99.0.0 did not stay open. This is "), rahlog().split("\n").filter(l => / update: /.test(l)).at(-1)?.slice(23));
+  check("nothing is left of that either", over() && ps("(Get-ItemProperty 'HKLM:\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\Rah').DisplayVersion") !== "99.0.0");
   writeFileSync(`${dir}/rah-update.log`, rahlog().split("\n").slice(-60).join("\n")); site.close();
   ps("Stop-Process -Name Rah-Setup -Force -ErrorAction SilentlyContinue; Get-Process Rah -ErrorAction SilentlyContinue | Where-Object SessionId -ne 0 | Stop-Process -Force");
 } catch (e) { check("the test itself ran to the end", false, e.stack); }

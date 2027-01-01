@@ -115,11 +115,17 @@ node build/test/update.mjs
 A minute and a half, beside the installed app and in a folder of its own: a copy of Rah asks a pretend GitHub (`build/test/github.mjs`) and loads
 what it offers over a line that breaks off. A good version gets the place. One that does not run here gets nothing, not even the way by hand.
 One that falls over, at once or after some seconds, gives the place back, and the old one says so. Where the folder cannot be written to, the
-disk image opens, and the next click works all the same. GitHub's Mac runs it with the real disk image in /Applications (`real`), its Windows
-the installer (6), also one whose program does not start. Which GitHub a copy asks is decided when it is built (`-X`, `flags` in
+disk image opens, and the next click works all the same. GitHub's Mac runs it with the real disk image in /Applications (`real`), also with a
+person who quits right after the update. Its Windows runs the installer (6), also one whose program does not start and one whose program falls
+over (`build/test/falls.go`). Which GitHub a copy asks is decided when it is built (`-X`, `flags` in
 `github.mjs`); the released one cannot be told to ask elsewhere.
 
-Before it takes over, every new version is asked `Rah version` and has to answer with its number, on both systems. Older copies depend on that.
+Two things every later version has to do, because older copies and installers wait for them:
+- answer `Rah version` with its number and nothing else;
+- at its start say that it runs, with its process number in `.rah-before-*/runs` beside the app on a Mac and in `%APPDATA%\Rah\updating` on
+  Windows, and take the folder or the file away after 20 seconds or when it is quit (`leftBehind`, `proven`).
+
+Never run a development build with `--quit` on a computer where Rah is on: it is passed on to the installed one.
 
 ### The logo
 `go run ./cmd/icons` writes every icon file, on any system. Then `go run github.com/tc-hib/go-winres@latest make --arch amd64`,

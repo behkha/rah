@@ -62,6 +62,9 @@ jobs:
           # And an installer whose program does not start
           mkdir bad && cp dist/windows/wintun* bad/ && cp /c/Windows/System32/where.exe bad/Rah.exe
           "/c/Program Files (x86)/NSIS/makensis.exe" //V2 "//DFROM=$(cygpath -w "$PWD/bad")" "//DTO=$(cygpath -w "$PWD/try/Rah-bad.exe")" build/rah.nsi
+          # And one whose program falls over a moment after it has started
+          mkdir falls && cp dist/windows/wintun* falls/ && go build -ldflags="-H windowsgui" -o falls/Rah.exe build/test/falls.go
+          "/c/Program Files (x86)/NSIS/makensis.exe" //V2 //DVERSION=99.0.0 "//DFROM=$(cygpath -w "$PWD/falls")" "//DTO=$(cygpath -w "$PWD/try/Rah-falls.exe")" build/rah.nsi
           cp dist/Rah-Setup.exe try/ && (cd try && powershell -Command "Start-Process .\\Rah-Setup.exe -ArgumentList '/S' -Wait")
           node build/test/drive.mjs "$(cygpath -m "$PWD/try")"
       - uses: actions/upload-artifact@v4

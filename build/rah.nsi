@@ -50,6 +50,40 @@ FunctionEnd
 ; again at the end without a click. Started by hand it is the same installer as ever.
 Var Update
 Var Ended ; the running copy was ended
+Var Was   ; the version of it
+
+; Gives a file another name, for up to ten seconds: a virus scanner can hold a new program that long. $9 is 1 when it worked.
+!macro Move FROM TO
+  StrCpy $9 0
+  ${For} $8 1 20
+    ClearErrors
+    Rename "${FROM}" "${TO}"
+    ${IfNot} ${Errors}
+      StrCpy $9 1
+      ${ExitFor}
+    ${EndIf}
+    Sleep 500
+  ${Next}
+!macroend
+
+; $0 is 1 when a program of Rah that fits the filter runs.
+!macro Runs FILTER
+  nsExec::ExecToStack '"$SYSDIR\tasklist.exe" /FI "${FILTER}" /FO CSV /NH'
+  Pop $0
+  Pop $0
+  StrCpy $0 $0 8
+  ${If} $0 == '"Rah.exe'
+    StrCpy $0 1
+  ${Else}
+    StrCpy $0 0
+  ${EndIf}
+!macroend
+
+!macro EndRah ; full paths: a bare name would be looked for beside the installer
+  nsExec::Exec '"$SYSDIR\taskkill.exe" /F /IM Rah.exe /FI "SESSION ne 0"'
+  nsExec::Exec '"$SYSDIR\sc.exe" stop RahHelper'
+  Sleep 2500
+!macroend
 Function .onInit
   SetRegView 64
   ${GetParameters} $0
@@ -66,10 +100,61 @@ Function NoClickForUpdate
   ${EndIf}
 FunctionEnd
 
+; After an update it stays, out of sight, until the new version has shown that it runs. That one finds the mark when it starts and writes its
+; process number there. It takes the mark away once it has run for a while, or when it is quit (engine/update_windows.go). Where it falls
+; over before that, or never shows, the one before gets its place back.
 Function .onInstSuccess
-  ${If} $Update == 1
-    Call OpenApp
+  ${If} $Update != 1
+    Return
   ${EndIf}
+  ${IfNot} ${FileExists} "$INSTDIR\Rah-old.exe"
+    Call OpenApp
+    Return
+  ${EndIf}
+  HideWindow
+  FileOpen $0 "$APPDATA\Rah\updating" w
+  FileClose $0
+  Call OpenApp
+  ${For} $2 1 40
+    Sleep 1000
+    ${IfNot} ${FileExists} "$APPDATA\Rah\updating"
+      Goto stays
+    ${EndIf}
+    StrCpy $1 ""
+    FileOpen $0 "$APPDATA\Rah\updating" r
+    FileRead $0 $1
+    FileClose $0
+    ${If} $1 != ""
+      !insertmacro Runs "PID eq $1"
+      ${If} $0 != 1
+        Goto back
+      ${EndIf}
+    ${ElseIf} $2 > 25
+      ; With the rights of another account this looks for the mark in that one's folder, and the new version has never seen it.
+      !insertmacro Runs "IMAGENAME eq Rah.exe"
+      ${If} $0 != 1
+        Goto back
+      ${EndIf}
+      Goto stays
+    ${EndIf}
+  ${Next}
+stays:
+  Delete "$APPDATA\Rah\updating"
+  Delete /REBOOTOK "$INSTDIR\Rah-old.exe"
+  Return
+back:
+  !insertmacro EndRah
+  ${If} ${FileExists} "$INSTDIR\Rah.exe"
+    !insertmacro Move "$INSTDIR\Rah.exe" "$INSTDIR\Rah-new.exe"
+  ${EndIf}
+  !insertmacro Move "$INSTDIR\Rah-old.exe" "$INSTDIR\Rah.exe"
+  nsExec::Exec '"$INSTDIR\Rah.exe" install-helper'
+  WriteRegStr HKLM "${UNKEY}" "DisplayVersion" $Was
+  FileOpen $0 "$APPDATA\Rah\updating" w
+  FileWrite $0 "back ${VERSION}"
+  FileClose $0
+  Delete /REBOOTOK "$INSTDIR\Rah-new.exe"
+  Call OpenApp
 FunctionEnd
 
 Function .onInstFailed
@@ -101,23 +186,28 @@ Section
   ${EndIf}
   CreateDirectory "$APPDATA\Rah"
   ${If} ${FileExists} "$INSTDIR\Rah.exe"
-    ; an update: end the running copy and its helper first. Full paths: a bare name would be looked for beside the installer
+    ; an update: end the running copy and its helper first. The new program passes the word on: up to 1.5.0 Rah also did what variables of the
+    ; person said, and here it would have an administrator's rights (see main.go)
     StrCpy $Ended 1
-    nsExec::Exec '"$INSTDIR\Rah.exe" --quit'
+    ReadRegStr $Was HKLM "${UNKEY}" "DisplayVersion"
+    nsExec::Exec '"$INSTDIR\Rah-new.exe" --quit'
     Sleep 4000
-    nsExec::Exec '"$SYSDIR\taskkill.exe" /F /IM Rah.exe /FI "SESSION ne 0"'
-    nsExec::Exec '"$SYSDIR\sc.exe" stop RahHelper'
-    Sleep 2500
+    !insertmacro EndRah
     Delete "$INSTDIR\Rah-old.exe"
-    Rename "$INSTDIR\Rah.exe" "$INSTDIR\Rah-old.exe"
+    !insertmacro Move "$INSTDIR\Rah.exe" "$INSTDIR\Rah-old.exe"
   ${Else} ; only a first install starts with the computer by itself
     FileOpen $0 "$APPDATA\Rah\first-run" w
     FileClose $0
   ${EndIf}
-  ClearErrors
-  Rename "$INSTDIR\Rah-new.exe" "$INSTDIR\Rah.exe"
-  ${If} ${Errors}
-    Rename "$INSTDIR\Rah-old.exe" "$INSTDIR\Rah.exe" ; does nothing where it is still in its place
+  ${IfNot} ${FileExists} "$INSTDIR\Rah.exe"
+    !insertmacro Move "$INSTDIR\Rah-new.exe" "$INSTDIR\Rah.exe"
+  ${Else}
+    StrCpy $9 0
+  ${EndIf}
+  ${If} $9 != 1
+    ${IfNot} ${FileExists} "$INSTDIR\Rah.exe"
+      !insertmacro Move "$INSTDIR\Rah-old.exe" "$INSTDIR\Rah.exe"
+    ${EndIf}
     Delete "$INSTDIR\Rah-new.exe"
     Call .onInstFailed
     MessageBox MB_OK|MB_ICONEXCLAMATION "Windows does not let Rah ${VERSION} take its place. The one before stays." /SD IDOK
@@ -135,7 +225,9 @@ Section
   nsExec::ExecToStack '"$INSTDIR\Rah.exe" install-helper' ; without it Rah asks for the rights when it needs them
   Pop $0
   Pop $1
-  Delete /REBOOTOK "$INSTDIR\Rah-old.exe" ; what still runs of it can hold it for a moment
+  ${If} $Update != 1 ; else .onInstSuccess does it
+    Delete /REBOOTOK "$INSTDIR\Rah-old.exe"
+  ${EndIf}
   CreateShortcut "$SMPROGRAMS\Rah.lnk" "$INSTDIR\Rah.exe"
   CreateShortcut "$DESKTOP\Rah.lnk" "$INSTDIR\Rah.exe"
   WriteRegStr HKLM "${UNKEY}" "DisplayName" "Rah"

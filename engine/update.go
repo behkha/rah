@@ -326,20 +326,15 @@ func (a *App) keepRelease(r *Release) {
 // stayed is how long a new version has to run before the one before it is thrown away: long enough to have connected.
 const stayed = 20 * time.Second
 
-// proven throws away the version before this one. From then on there is no way back.
+// proven says that this version runs. From then on there is no way back to the one before. Whoever watches over the exchange sees that in
+// one step: the program can end at any moment after this, and half an old version must not get its place back.
 func (a *App) proven() {
 	a.mu.Lock()
-	old := a.before
+	gone := setAside(a.before)
 	a.before = nil
 	a.mu.Unlock()
-	throwAway(old)
-}
-
-func throwAway(folders []string) {
-	for _, d := range folders {
-		if err := os.RemoveAll(d); err != nil {
-			note("update: the other version is still there: %v", err)
-		}
+	for _, d := range gone {
+		os.RemoveAll(d) // the next start does it where this one ends before that
 	}
 }
 
@@ -348,12 +343,13 @@ func (a *App) findUpdate() {
 	greet := func(kind, text string) {
 		a.set(func() { a.hello = &Note{Kind: kind, Text: text}; a.note = a.hello })
 	}
-	if before, back := leftBehind(); newer(back, Version) {
+	before, back := leftBehind(filepath.Dir(a.store.path))
+	a.set(func() { a.before = before })
+	if newer(back, Version) {
 		note("update: %s did not stay open. This is %s again", back, Version)
-		greet("warn", "Rah "+back+" did not stay open on this Mac, so "+Version+" is back.")
-		throwAway(before)
+		greet("warn", "Rah "+back+" did not stay open on "+thisOne+", so "+Version+" is back.")
+		a.proven()
 	} else if len(before) > 0 {
-		a.set(func() { a.before = before })
 		go func() { pause(a.root, stayed); a.proven() }()
 	}
 	a.mu.Lock()

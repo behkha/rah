@@ -44,6 +44,13 @@ var trayOnIco []byte
 var trayOffIco []byte
 
 func main() {
+	// Wails brings a mode along in which it exchanges any program for another, and variables switch it on. Rah has no use for it. The installer
+	// runs Rah with an administrator's rights, and the person's variables are for every program of theirs to set.
+	for _, v := range os.Environ() {
+		if name, _, _ := strings.Cut(v, "="); strings.HasPrefix(strings.ToUpper(name), "WAILS_") {
+			os.Unsetenv(name)
+		}
+	}
 	if len(os.Args) > 1 {
 		var err error
 		switch os.Args[1] {

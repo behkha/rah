@@ -153,8 +153,8 @@ it, or nowhere. Each way is a group. Add to it what should go there, or click an
 - When a newer version is out, **Update** appears at the top. It shows what is new. One more click does the rest: Rah downloads it, goes on
   where a download broke off, compares the file with the fingerprint GitHub has for it, takes its own place and opens again, connected as
   before. You are offline for about ten seconds, and Windows asks for permission once. Your configs stay. A new version has to start on your
-  computer before the old one makes way for it. On a Mac one that falls over in its first moments gives the place back. You can turn the
-  looking off in the settings.
+  computer before the old one makes way for it, and one that falls over in its first moments gives the place back. You can turn the looking
+  off in the settings.
 
 ## Remove it
 
