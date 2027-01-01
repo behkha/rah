@@ -12,7 +12,7 @@ import (
 )
 
 // Version is shown in the app.
-var Version = "1.6.0" // a test builds one that thinks it is older
+var Version = "1.7.0" // a test builds one that thinks it is older
 
 // helperVersion changes when the helper's own work changes. Only then is it installed again, which asks for permission.
 const helperVersion = "17"

@@ -7,7 +7,7 @@ Unicode true
 !define NAME "Rah"
 !define UNKEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\Rah"
 !ifndef VERSION
-  !define VERSION "1.6.0"
+  !define VERSION "1.7.0"
 !endif
 !ifndef FROM
   !define FROM "..\dist\windows"
