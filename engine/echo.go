@@ -136,7 +136,7 @@ func checksum(b []byte) uint16 {
 // answers go back to that port. Nothing but pings leaves, and nothing from another port.
 func lendEcho(to, iface string, port int) (own int, end func(), err error) {
 	ip, err := netip.ParseAddr(to)
-	if err != nil || !ip.Is4() || port < 1024 || port > 65535 {
+	if err != nil || !ip.Is4() || !ip.IsGlobalUnicast() || port < 1024 || port > 65535 { // not to everybody on the network at once
 		return 0, nil, errors.New("there is no such server")
 	}
 	out, err := dialEcho(ip.AsSlice(), iface)

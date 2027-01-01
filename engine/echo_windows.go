@@ -13,7 +13,7 @@ import (
 // do that. So while the app tries configs without them, the helper sends its pings and hands it the answers.
 func dialEcho(to net.IP, iface string) (net.Conn, error) {
 	c, err := rawEcho(to, iface)
-	if errors.Is(err, windows.WSAEACCES) {
+	if errors.Is(err, windows.WSAEACCES) && !journal.helper { // the helper would wait for itself
 		return lentEcho(to, iface)
 	}
 	return c, err

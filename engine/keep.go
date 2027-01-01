@@ -39,6 +39,17 @@ type conn struct {
 	watch  *watch    // what the log says about it
 	fails  int
 	again  time.Time // when the route in use last got a second chance
+
+	until   context.Context // no page is waited for any longer once this ends, see untilBetter. nil: nothing better is coming
+	hurried bool            // that has happened since the last connection that stood, and does not happen twice
+}
+
+// ended is why not to go on with a route: the person wants something else, or there is a better one by now.
+func (c *conn) ended(ctx context.Context) error {
+	if c.until != nil && ctx.Err() == nil {
+		return c.until.Err()
+	}
+	return ctx.Err()
 }
 
 // keep holds the connection to what the person wants, until ctx ends.
@@ -124,14 +135,16 @@ func (a *App) establish(ctx context.Context, c *conn) time.Duration {
 	if !ok && len(picks) > 0 && a.astray(ctx, c) {
 		return 0
 	}
-	trying, settled := ctx, func() {}
 	if !ok && pinned == nil && ctx.Err() == nil {
 		if p, ok = a.firstFromSearch(ctx); !ok && a.astray(ctx, c) {
 			return 0
 		}
-		trying, settled = a.untilBetter(ctx, p)
+		if ok && !c.hurried {
+			until, settled := a.untilBetter(ctx, p)
+			c.until = until
+			defer func() { settled(); c.until = nil }()
+		}
 	}
-	defer settled()
 	if ctx.Err() != nil {
 		return 0
 	}
@@ -142,11 +155,13 @@ func (a *App) establish(ctx context.Context, c *conn) time.Duration {
 		}
 		return a.failed(ctx, c, a.explain(ctx))
 	}
-	if err := a.bring(trying, c, p); err != nil {
-		c.down()
-		if trying.Err() != nil {
-			return 0 // what the search found is next
+	if err := a.bring(ctx, c, p); err != nil {
+		if ctx.Err() == nil && c.ended(ctx) != nil {
+			note("the search has something better than %s, which has shown no page yet", a.words(p))
+			c.hurried, c.redo = true, -1 // connect again, with what the search found. A tunnel that is up stays up meanwhile
+			return 0
 		}
+		c.down()
 		n := &Note{Kind: "warn", Text: capital(err.Error()) + ".", Label: "Try again", Do: "retry"}
 		if _, ok := errors.AsType[portTaken](err); ok {
 			n.Label, n.Do = "Change it", "door"
@@ -166,22 +181,21 @@ func (a *App) untilBetter(ctx context.Context, p Pick) (context.Context, context
 	a.mu.Lock()
 	f := a.find
 	a.mu.Unlock()
-	if f != nil {
-		go func() {
+	go func() {
+		if f != nil { // else it has just ended
 			select {
 			case <-f.done:
 			case <-ctx.Done():
 				return
 			}
-			a.mu.Lock()
-			better := a.offer != nil && !a.offer.picks[0].same(p)
-			a.mu.Unlock()
-			if better {
-				note("the search is done before %s has shown a page", a.words(p))
-				cancel()
-			}
-		}()
-	}
+		}
+		a.mu.Lock()
+		better := a.offer != nil && len(a.offer.picks) > 0 && !a.offer.picks[0].same(p)
+		a.mu.Unlock()
+		if better {
+			cancel()
+		}
+	}()
 	return ctx, cancel
 }
 
@@ -564,8 +578,8 @@ func (a *App) bring(ctx context.Context, c *conn, p Pick) error {
 			}
 			err = fmt.Errorf("exchanging the route: %w", err)
 		}
-		if ctx.Err() != nil {
-			return ctx.Err()
+		if err := c.ended(ctx); err != nil {
+			return err
 		}
 		note("the connection is made anew for %s (%v)", a.words(p), err)
 		a.set(func() { a.phase = Connecting }) // nothing is covered for a moment
@@ -609,7 +623,7 @@ func (a *App) bring(ctx context.Context, c *conn, p Pick) error {
 }
 
 func (a *App) settle(c *conn, p Pick) {
-	c.recent, c.fails = nil, 0
+	c.recent, c.fails, c.hurried = nil, 0, false
 	if c.watch != nil {
 		c.watch.end()
 	}
@@ -783,6 +797,12 @@ func (c *conn) down() {
 
 // verify asks for a page through the running connection.
 func (c *conn) verify(ctx context.Context) error {
+	if c.until != nil {
+		both, cancel := context.WithCancel(ctx)
+		defer cancel()
+		defer context.AfterFunc(c.until, cancel)()
+		ctx = both
+	}
 	for range 3 {
 		if _, err := c.page(ctx, 6*time.Second); err == nil {
 			return nil
