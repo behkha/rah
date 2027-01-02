@@ -145,7 +145,7 @@ it, or nowhere. Each way is a group. Add to it what should go there, or click an
   is set up for that. On Windows it also needs the permission Rah asks for to cover the whole computer.
 - Where a line is cut off from the world and only sites in Iran answer, Rah still tries every config that leads to a server of its own,
   not through Cloudflare. Some get through even then. For the others the big button says **Deep scan**: it looks for Cloudflare addresses
-  that are still open and connects over the best of them.
+  that are still open and connects over the best of them. If none is, it goes on with the configs that need none.
 - Name lookups are the last thing to be cut off. A `vless` link over `kcp` that names Xray’s `xdns` in its settings (`fm`) travels inside
   them, and Rah shows it as DNS. It carries a few Mbit/s, enough for messages and pages, so Rah uses it only while no other config gets
   through. It needs a server that is in charge of a zone of your own.

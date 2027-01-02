@@ -39,7 +39,7 @@ gofmt -l . ; go vet . ./engine && GOOS=windows go vet . ./engine && GOMAXPROCS=5
 GOMAXPROCS=5 go build -tags lab -ldflags='-s -w' -o /tmp/rah-lab ./cmd/lab
 LAB=pass /tmp/rah-lab configs.txt     # which configs get through, three times: the same ones each time
 /tmp/rah-lab configs.txt              # a full search and what each route in it was worth: about 12 s with nine configs
-GODEBUG=x509usefallbackroots=1 LAB=worlds TIMES=3 /tmp/rah-lab    # searches on thirteen made-up lines, a minute and a half, no line needed
+GODEBUG=x509usefallbackroots=1 LAB=worlds TIMES=3 /tmp/rah-lab    # searches on fifteen made-up lines, two minutes, no line needed
 LABDNS=google LAB=names /tmp/rah-lab configs.txt    # names as programs get them: no 10.10.34.x for YouTube
 LAB=open /tmp/rah-lab configs.txt     # the usual search, then a deep scan (open.go) and the search over what it found
 ```
@@ -107,6 +107,8 @@ python3 build/test/flows.py /tmp/far/configs.txt
 - After a change to `lookup.go` (a config inside name lookups): `LAB=proxy PORT=33800 lab link.txt` offers every config of a list as a SOCKS proxy and
   prints each second what every name server gave. Load it both ways for 20 s, then open pages for a minute: a connection that stalls shows
   only after thousands of questions. A search with a list whose other configs are dead shows that it comes up as the last resort.
+  Stop that program for three seconds under load (`kill -STOP`, `-CONT`): it has to go on at full speed. The made-up lines "dns alone" and
+  "dns beside others" hold the rule that nothing else may get through: in the second one DNS must not be among the picks.
 - A half that ends with a traceback leaves its server on port 8873 or 8874, and the next run talks to that one. End it first.
 
 ## 4. The window

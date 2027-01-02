@@ -200,16 +200,22 @@ func (a *App) runScan(ctx context.Context, f *finding, line Line, first []string
 		over(nil)
 		return
 	}
-	if len(open) == 0 {
-		over(&Note{Kind: "warn", Text: fmt.Sprintf("None of %s Cloudflare addresses is open now.", grouped(last.Tried)), Label: "Scan again", Do: "scan"})
-		return
-	}
 	a.mu.Lock()
 	same, lost := a.lineNo == f.lineNo, a.reach != ReachWorld
 	if same {
 		a.open = open
 	}
+	others := slices.ContainsFunc(a.configs, (*Config).direct)
 	a.mu.Unlock()
+	if len(open) == 0 {
+		n := &Note{Kind: "warn", Text: fmt.Sprintf("None of %s Cloudflare addresses is open now.", grouped(last.Tried)), Label: "Scan again", Do: "scan"}
+		if !same || !others {
+			over(n)
+			return
+		}
+		a.set(func() { a.note = n })
+		lost = false // and the search goes on with the configs that need none of them, down to the last resort
+	}
 	if same && lost {
 		a.lookAt(ctx, line) // over one of these it shows whose line it is, and that there is a way out
 	}
