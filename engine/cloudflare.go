@@ -86,6 +86,7 @@ var opened struct {
 	sync.Mutex
 	edges []string  // found so the last time
 	when  time.Time // that was
+	all   bool      // it went on to the end, and there is no more to find at the moment
 }
 
 // openEdges are the addresses the last look around has found open.
@@ -95,20 +96,24 @@ func openEdges() []string {
 	return slices.Clone(opened.edges)
 }
 
-// lookAround knocks on hundreds of Cloudflare addresses, one in each /24, until enough take a connection. It does so once a minute at
-// most: a line that is cut off is looked at every few seconds.
+// lookAround knocks on hundreds of Cloudflare addresses, one in each /24, until enough take a connection. Once it has been through all of
+// them it rests for a minute: a line that is cut off is looked at every few seconds.
 func lookAround(ctx context.Context, line Line, enough int) []string {
 	opened.Lock()
-	if time.Since(opened.when) < time.Minute {
+	fresh := time.Since(opened.when) < time.Minute
+	if fresh && (opened.all || len(opened.edges) >= enough) {
 		defer opened.Unlock()
 		return slices.Clone(opened.edges)
 	}
-	opened.when = time.Now()
+	var out []string
+	if fresh {
+		out = slices.Clone(opened.edges)
+	}
+	opened.when, opened.all = time.Now(), true // nobody else need begin meanwhile
 	opened.Unlock()
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	var mu sync.Mutex
-	var out []string
 	var wg sync.WaitGroup
 	pace := time.NewTicker(3 * time.Millisecond) // a home router loses connections when they come all at once
 	defer pace.Stop()
@@ -129,7 +134,10 @@ knocking:
 			c.Close()
 			mu.Lock()
 			defer mu.Unlock()
-			if out = append(out, a); len(out) >= enough {
+			if !slices.Contains(out, a) {
+				out = append(out, a)
+			}
+			if len(out) >= enough {
 				cancel()
 			}
 		})
@@ -137,7 +145,7 @@ knocking:
 	wg.Wait()
 	opened.Lock()
 	defer opened.Unlock()
-	if len(out) > 0 {
+	if opened.all = ctx.Err() == nil; len(out) > 0 {
 		opened.edges = out
 	}
 	return slices.Clone(opened.edges)
