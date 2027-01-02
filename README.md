@@ -140,6 +140,8 @@ it, or nowhere. Each way is a group. Add to it what should go there, or click an
 - Some operators drop what you send to a server, all of it or three packets in ten, so that uploads stand still. Pings mostly get through.
   A `hysteria2` link that names Xray’s `xicmp` in its settings (`fm`) travels inside them, and Rah shows it as ICMP. It needs a server that
   is set up for that. On Windows it also needs the permission Rah asks for to cover the whole computer.
+- Where a line is cut off from the world and only sites in Iran answer, Rah still tries every config that leads to a server of its own,
+  not through Cloudflare. Some get through even then.
 - Iranian sites skip the tunnel. You can change that in the settings.
 - Your links stay on your computer. Rah has no account and collects nothing.
 - Rah asks Cloudflare for your public address to see which operator you are on, and public DNS servers for names. Speed is

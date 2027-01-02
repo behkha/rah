@@ -212,8 +212,16 @@ func (a *App) nudge() {
 
 var errOffline = errors.New("there is no internet at the moment")
 
-// online says whether the computer's own line reaches the world. Call with mu held.
-func (a *App) online() bool { return a.root != nil && a.known && a.haveLine && a.reach == ReachWorld }
+// online says whether sites abroad can be asked, on the computer's own line or through the connection. Call with mu held.
+func (a *App) online() bool {
+	return a.root != nil && a.known && a.haveLine && (a.reach == ReachWorld || a.phase == On)
+}
+
+// passable says whether it is worth connecting. Whether a line reaches the world is judged by Cloudflare. Some lines are cut off from
+// that and from nearly everything else, and still let single servers through. Call with mu held.
+func (a *App) passable() bool {
+	return a.root != nil && a.known && a.haveLine && (a.reach == ReachWorld || slices.ContainsFunc(a.configs, (*Config).direct))
+}
 
 // rest is the phase to show while there is no connection. Call with mu held.
 func (a *App) rest() string {
@@ -251,7 +259,7 @@ func (a *App) watchLine(ctx context.Context) {
 		was := a.line
 		changed := err == nil && (!a.haveLine || !line.Same(a.line))
 		lost := err != nil && (a.haveLine || !a.known)
-		again := err == nil && !changed && a.reach != ReachWorld && time.Since(a.looked) > 5*time.Second
+		again := err == nil && !changed && a.reach != ReachWorld && time.Since(a.looked) > map[bool]time.Duration{true: time.Minute, false: 5 * time.Second}[a.phase == On]
 		a.mu.Unlock()
 		switch {
 		case lost:
@@ -318,20 +326,24 @@ func (a *App) lookAt(ctx context.Context, line Line) {
 	}
 	took := time.Since(t0)
 	own := ownNameServers(line)
-	if reach == ReachWorld {
-		a.store.change(func(d *data) { d.network(id) })
+	if reach != ReachWorld {
+		a.mu.Lock()
+		id = a.id // from before it was cut off, if it was not always
+		a.mu.Unlock()
+		if id.Key == "" {
+			id = cutOff
+		}
 	}
+	a.store.change(func(d *data) { d.network(id) })
 	news := false
 	a.set(func() {
-		news = !a.known || a.reach != reach || reach == ReachWorld && a.id.Key != id.Key
-		if a.known = true; reach == ReachWorld {
-			if a.id.Key != id.Key {
-				a.now = nil
-			}
-			a.id = id
+		news = !a.known || (a.reach == ReachWorld) != (reach == ReachWorld) || reach == ReachWorld && a.id.Key != id.Key
+		if a.id.Key != id.Key {
+			a.now = nil
 		}
+		a.known, a.id = true, id
 		a.reach, a.ownDNS = reach, own
-		if a.phase != On {
+		if a.phase != On && (news || a.phase != Connecting) { // configs may just be tried on a line that is cut off
 			if a.phase = a.rest(); a.phase == Off && a.want {
 				a.phase = Connecting
 			}
@@ -350,6 +362,8 @@ func (a *App) lookAt(ctx context.Context, line Line) {
 			} else {
 				a.reload(ctx, allNames)
 			}
+		} else {
+			a.reload(ctx, newNames)
 		}
 		a.nudge()
 	}
@@ -415,7 +429,7 @@ func (a *App) reload(ctx context.Context, which int) (moved bool) {
 	defer a.load.Unlock()
 	a.mu.Lock()
 	var plain dialFunc
-	if which != noNames && a.plain != nil && a.known && a.reach == ReachWorld {
+	if which != noNames && a.plain != nil && a.known && a.haveLine {
 		plain = a.plain.Dial
 	}
 	a.mu.Unlock()

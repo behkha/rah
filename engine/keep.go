@@ -78,7 +78,7 @@ func (a *App) keep(ctx context.Context) {
 // soon as ctx ends.
 func (a *App) step(ctx context.Context, c *conn) time.Duration {
 	a.mu.Lock()
-	want, known, usable := a.want, a.known, a.haveLine && a.reach == ReachWorld
+	want, known, usable := a.want, a.known, a.passable()
 	key, lineNo, redo, count := a.id.Key, a.lineNo, a.redo, len(a.configs)
 	offer := a.offer
 	a.offer = nil
@@ -124,7 +124,10 @@ func (a *App) step(ctx context.Context, c *conn) time.Duration {
 func (a *App) establish(ctx context.Context, c *conn) time.Duration {
 	a.set(func() { a.phase = Connecting })
 	n, _ := a.store.network(c.key)
-	picks := slices.DeleteFunc(slices.Clone(n.Picks), func(p Pick) bool { return a.has(p.Config) == nil })
+	a.mu.Lock()
+	cut := a.reach != ReachWorld
+	a.mu.Unlock()
+	picks := slices.DeleteFunc(slices.Clone(n.Picks), func(p Pick) bool { c := a.has(p.Config); return c == nil || cut && !c.direct() })
 	pinned := a.has(n.Pinned)
 	if pinned != nil {
 		if picks = slices.DeleteFunc(picks, func(p Pick) bool { return p.Config != pinned.Key }); len(picks) == 0 {
@@ -152,6 +155,9 @@ func (a *App) establish(ctx context.Context, c *conn) time.Duration {
 		c.down()
 		if pinned != nil {
 			return a.failed(ctx, c, &Note{Kind: "warn", Text: pinned.Name + " doesn’t get through here.", Label: "Use the best one", Do: "best"})
+		}
+		if cut {
+			return a.failed(ctx, c, nil) // the window says what is wrong with the line
 		}
 		return a.failed(ctx, c, a.explain(ctx))
 	}
@@ -206,7 +212,7 @@ func (a *App) astray(ctx context.Context, c *conn) bool {
 		return true // the wish has changed; nothing was wrong
 	}
 	a.mu.Lock()
-	line := a.line
+	line, cut := a.line, a.reach != ReachWorld
 	a.mu.Unlock()
 	t0 := time.Now()
 	id, reach := line.Look(ctx)
@@ -215,6 +221,8 @@ func (a *App) astray(ctx context.Context, c *conn) bool {
 	}
 	switch {
 	case ctx.Err() != nil:
+	case reach != ReachWorld && cut: // no news: the configs were tried all the same
+		return false
 	case reach != ReachWorld:
 		a.leaveLine(func() { a.known, a.reach = true, reach })
 	case id.Key != c.key:
@@ -233,7 +241,7 @@ func (a *App) failed(ctx context.Context, c *conn, n *Note) time.Duration {
 		return 0
 	}
 	c.fails++
-	a.set(func() { a.phase, a.covers, a.note = Off, "", n; a.now = a.standing() })
+	a.set(func() { a.phase, a.covers, a.note = a.rest(), "", n; a.now = a.standing() })
 	wait := min(30*time.Second<<min(c.fails-1, 5), 10*time.Minute)
 	note("next try in %s", wait)
 	return wait

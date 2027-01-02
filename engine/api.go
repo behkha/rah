@@ -144,7 +144,7 @@ func (a *App) State() View {
 		v.There, v.Leak = a.there, a.leak
 	}
 	n, known := a.store.network(a.id.Key)
-	if a.id.Key != "" {
+	if a.id.Key != "" && (a.id.Key != cutOff.Key || a.phase == On || a.phase == Connecting) { // without a way through, all there is to say is that
 		v.Network = &NetView{Key: a.id.Key, Name: first(n.Name, a.id.Name), Color: first(n.Color, a.id.Color), Place: n.Place,
 			Kind: a.line.Kind, Known: known && len(n.Picks) > 0}
 	}
@@ -832,7 +832,7 @@ func (a *App) webBy(limit time.Duration, line bool) (*http.Client, error) {
 // never asked for comes from a version that did not know names, and is due as well.
 func (a *App) refreshSubs() {
 	a.mu.Lock()
-	ready := a.known && a.reach == ReachWorld && time.Since(a.subsTry) > 15*time.Minute
+	ready := a.online() && time.Since(a.subsTry) > 15*time.Minute
 	a.mu.Unlock()
 	if !ready {
 		return

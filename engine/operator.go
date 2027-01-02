@@ -99,6 +99,9 @@ type Identity struct {
 	Country string `json:"country"`
 }
 
+// cutOff stands for a line on which Cloudflare, which says whose it is, does not answer. What gets through there is remembered as well.
+var cutOff = Identity{Key: "cut", Name: "Cut-off network", Color: spareColors[1]}
+
 // iranian says whether it is an operator in Iran. The key of a network in American Samoa starts with "as-".
 func (id Identity) iranian() bool {
 	return strings.HasPrefix(id.Key, "as") && !strings.HasPrefix(id.Key, "as-")

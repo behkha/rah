@@ -28,7 +28,7 @@ func (a *App) Ping(keys []string) (err error) {
 	var list []*Config
 	a.set(func() {
 		switch {
-		case !a.online():
+		case !a.passable():
 			err = errOffline
 		case a.find != nil:
 			err = errors.New("a search is running and would be disturbed")

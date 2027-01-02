@@ -139,7 +139,7 @@ func (a *App) search(again, asked bool) *finding {
 	if a.find != nil {
 		return a.find
 	}
-	if a.root == nil || a.root.Err() != nil || !a.known || !a.haveLine || a.reach != ReachWorld || a.plain == nil || len(a.configs) == 0 {
+	if !a.passable() || a.root.Err() != nil || a.plain == nil || len(a.configs) == 0 {
 		return nil
 	}
 	a.endPings() // the two would get in each other's way
@@ -167,6 +167,9 @@ func (a *App) search(again, asked bool) *finding {
 		for _, p := range n.Picks[:min(4, len(n.Picks))] {
 			add(p.Config)
 		}
+	}
+	if a.reach != ReachWorld { // the others have no chance now
+		configs = slices.DeleteFunc(slices.Clone(configs), func(c *Config) bool { return !c.direct() })
 	}
 	f.looks = configs
 	s := newSearch(a.line, a.plain.Dial, configs, n, now, a.line.Kind == "mobile" || byVolume[f.key])

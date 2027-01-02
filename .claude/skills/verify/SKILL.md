@@ -58,6 +58,11 @@ LAB=pass /tmp/rah-lab icmp.txt     # first page in 0.4 to 0.8 s, the next in 0.2
 - Then a full search beside the other configs: it has to come out first where uploads through Cloudflare stand still.
 - Downloads far below the line's speed mean that the system's buffer is too small again (`SO_RCVBUF` in `echo_darwin.go`): 25 instead of
   118 Mbit/s on 2027-01-01. macOS grants 8 KB unless asked.
+- A tunnel that goes silent under load while small pings still pass: look for "no buffer space available" in the log of the server. Its kernel
+  refuses a ping once about 185 wait to go out, and the core's server then drops the whole connection. It needs `net.core.wmem_default` of 1 MB or
+  more, or the queue `fq`.
+- Windows gives programs the answers to pings but never the pings themselves, so a far end for it has to be a Linux: `design/1.7-checks/` has the
+  trial that ran one beside it on GitHub (WSL).
 - The pings have to stay on the real network card while Rah is on. Bound to another one, `utun5` for example, they get no answer.
 - A phone reads the link as it is: `open -g -b hossin.asaadi.V2Box` with a made-up one that leads to 127.0.0.1, and a program that listens
   to ping answers on this Mac sees 1258 bytes in each.
@@ -91,6 +96,7 @@ go build -tags lab -o /tmp/farend ./cmd/farend && mkdir -p /tmp/far && /tmp/fare
 python3 build/test/flows.py /tmp/far/configs.txt
 ```
 - That one goes out the way this computer does. With no VPN on, in Iran, it gets no page, and the first connection fails: use the real configs then.
+- On a line that is cut off from the world these fail by nature: network recognised, GitHub, connect without configs.
 - A half that ends with a traceback leaves its server on port 8873 or 8874, and the next run talks to that one. End it first.
 
 ## 4. The window

@@ -20,6 +20,9 @@ type Config struct {
 	Land  string   // the country its name speaks of, empty when it speaks of none
 }
 
+// direct says that it leads to a server of its own, past Cloudflare, and that the address is known.
+func (c *Config) direct() bool { return !c.Front && len(c.Addrs) > 0 }
+
 var (
 	flags      = regexp.MustCompile(`[\x{1F1E6}-\x{1F1FF}]{2}`) // a flag is two letters of a kind of their own
 	shortNames = map[string]string{"USA": "US", "UK": "GB", "UAE": "AE"}
