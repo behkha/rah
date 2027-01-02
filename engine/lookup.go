@@ -1,7 +1,6 @@
 package engine
 
 import (
-	"context"
 	"crypto/rand"
 	"encoding/base32"
 	"encoding/binary"
@@ -109,9 +108,9 @@ type lookupServer struct {
 	under       int  // questions under way, but for trials
 	dry         bool // it could have been given more
 	took        time.Duration
-	miss        float64 // share of questions without an answer, over the last seconds
-	silent      int
-	born        time.Time // when it was first asked, or asked again after a rest
+	miss        float64   // share of questions without an answer, over the last seconds
+	gone        time.Time // since when not one port has answered
+	silent      int       // how often it has come to that in a row
 	rest        time.Time // left alone until then
 }
 
@@ -130,6 +129,21 @@ type lookupAsked struct {
 	at    time.Time
 	t     *talk
 	trial bool // only to see whether the port is alive
+}
+
+// miss gives up on a question.
+func (p *lookupPort) miss(id uint16, q lookupAsked) {
+	delete(p.open, id)
+	if !q.trial {
+		p.w.lost++
+		p.w.under--
+		q.t.out--
+	}
+}
+
+// answers says whether one of its ports does.
+func (w *lookupServer) answers() bool {
+	return slices.ContainsFunc(w.ports, func(p *lookupPort) bool { return p.alive })
 }
 
 // cost is how long a piece takes this way, with the chance that it has to go again.
@@ -158,7 +172,7 @@ func newLookupWay(zone, iface string) (*lookupWay, error) {
 	}
 	now := time.Now()
 	add := func(addr string, first, most float64) {
-		a.servers = append(a.servers, &lookupServer{addr: addr, rate: first, most: most, filled: now, born: now, took: 400 * time.Millisecond})
+		a.servers = append(a.servers, &lookupServer{addr: addr, rate: first, most: most, filled: now, took: 400 * time.Millisecond})
 	}
 	for _, s := range lookupServers {
 		add(s.addr, s.first, s.most)
@@ -170,6 +184,17 @@ func newLookupWay(zone, iface string) (*lookupWay, error) {
 	}
 	a.looked = now
 	return a, nil
+}
+
+// dial opens another source port to a name server. Windows would send from the address of the virtual card, and no answer finds that.
+func (a *lookupWay) dial(addr string) (net.Conn, error) {
+	d := net.Dialer{Control: bindTo(a.line.Index)}
+	if ifi, err := net.InterfaceByIndex(a.line.Index); err == nil {
+		if ip := net.ParseIP(addrOn(ifi)); ip != nil {
+			d.LocalAddr = &net.UDPAddr{IP: ip}
+		}
+	}
+	return d.Dial("udp4", net.JoinHostPort(addr, "53"))
 }
 
 // lookupRoom is how many bytes of the connection fit into one question. A name has 255 at most, in parts of 63.
@@ -211,8 +236,9 @@ func (a *lookupWay) question(b []byte, id uint16, data []byte) []byte {
 	return append(b, 0, 16, 0, 1 /* what follows is the size */, 0, 0, 41, 1232>>8, 1232&255, 0, 0, 0, 0, 0, 0)
 }
 
-// lookupParts takes the pieces out of an answer. An answer of the far end has one record, if only an empty one, which Cloudflare leaves
-// out. ok is false when the name server itself speaks: it refuses, it failed, or it says at once that there is nothing.
+// lookupParts takes the pieces out of an answer. An answer of the far end has one record of text, if only an empty one, which Cloudflare
+// leaves out. ok is false when somebody else speaks: the name server refuses, it failed, it says at once that there is nothing, or a
+// filter gives an address.
 func lookupParts(b []byte, took time.Duration) (parts [][]byte, ok bool) {
 	if len(b) < 12 || b[2]&0x80 == 0 || b[2]&2 != 0 || b[3]&15 != 0 {
 		return nil, false
@@ -244,6 +270,7 @@ func lookupParts(b []byte, took time.Duration) (parts [][]byte, ok bool) {
 		at += 4
 	}
 	var text []byte
+	said := false
 	for range answers {
 		if !name() || at+10 > len(b) {
 			return nil, false
@@ -253,7 +280,8 @@ func lookupParts(b []byte, took time.Duration) (parts [][]byte, ok bool) {
 		if at+n > len(b) {
 			return nil, false
 		}
-		if kind == 16 && text == nil {
+		if kind == 16 && !said {
+			said = true
 			for r := b[at : at+n]; len(r) > 0; {
 				k := min(int(r[0]), len(r)-1)
 				text = append(text, r[1:1+k]...)
@@ -261,6 +289,9 @@ func lookupParts(b []byte, took time.Duration) (parts [][]byte, ok bool) {
 			}
 		}
 		at += n
+	}
+	if !said {
+		return nil, false
 	}
 	for len(text) >= 2 {
 		n, last := int(text[0]&0x3F)<<8|int(text[1]), text[0]&0xC0 == 0xC0
@@ -321,29 +352,21 @@ func (a *lookupWay) look(now time.Time) {
 		for i := 0; i < len(w.ports); i++ {
 			p := w.ports[i]
 			for id, q := range p.open {
-				if now.Sub(q.at) <= lookupLost {
-					continue
-				}
-				delete(p.open, id)
-				if !q.trial {
-					w.lost++
-					w.under--
-					q.t.out--
+				if now.Sub(q.at) > lookupLost {
+					p.miss(id, q)
 				}
 			}
 			if p.alive && p.tries >= 12 && now.Sub(p.last) > lookupLost { // it has died since
 				p.alive = false
 			}
-			if !p.alive && p.tries > 0 && len(p.open) == 0 {
+			if !p.alive && len(p.open) == 0 && now.Sub(p.born) > lookupLost { // also one that is refused at once has to last a moment
 				p.c.Close()
 				w.ports = slices.Delete(w.ports, i, i+1)
 				i--
 			}
 		}
 		for len(w.ports) < lookupPorts && !now.Before(w.rest) {
-			ctx, cancel := context.WithTimeout(context.Background(), time.Second)
-			c, err := a.line.Dial(ctx, "udp4", net.JoinHostPort(w.addr, "53"))
-			cancel()
+			c, err := a.dial(w.addr)
 			if err != nil {
 				w.rest = now.Add(5 * time.Second)
 				break
@@ -379,19 +402,31 @@ func (a *lookupWay) look(now time.Time) {
 				w.rate = min(w.most, w.rate*1.4)
 			}
 		}
-		if slices.ContainsFunc(w.ports, func(p *lookupPort) bool { return p.alive }) {
-			w.silent = 0
-		} else if w.born.IsZero() || now.Sub(w.born) < 3*time.Second {
-		} else if !now.Before(w.rest) { // not one port has ever answered: it is tried again later, and less and less often
+		switch {
+		case w.answers():
+			w.silent, w.gone = 0, time.Time{}
+		case now.Before(w.rest):
+		case w.gone.IsZero():
+			w.gone = now
+		case now.Sub(w.gone) > 3*time.Second: // it is tried again later, and less and less often
 			w.silent = min(w.silent+1, 5)
-			w.rest = now.Add(time.Duration(2<<w.silent) * time.Second)
-			w.born = w.rest
+			w.rest, w.gone = now.Add(time.Duration(2<<w.silent)*time.Second), time.Time{}
 			for _, p := range w.ports {
+				for id, q := range p.open {
+					p.miss(id, q)
+				}
 				p.c.Close()
 			}
 			w.ports = nil
 		}
 		w.heard, w.lost, w.dry = 0, 0, false
+	}
+	if !slices.ContainsFunc(a.servers, (*lookupServer).answers) { // the line itself is away, or has just come back
+		for _, w := range a.servers {
+			if soon := now.Add(4 * time.Second); w.rest.After(soon) {
+				w.rest = soon
+			}
+		}
 	}
 	for _, t := range a.talks {
 		for k, at := range t.went {
@@ -449,13 +484,13 @@ func (a *lookupWay) port(now time.Time) *lookupPort {
 	var best *lookupServer
 	quickest := time.Duration(1 << 62)
 	for _, w := range a.servers {
-		if !now.Before(w.rest) && slices.ContainsFunc(w.ports, func(p *lookupPort) bool { return p.alive }) {
+		if !now.Before(w.rest) && w.answers() {
 			quickest = min(quickest, w.cost())
 		}
 	}
 	for _, w := range a.servers {
 		// Much slower ones would put the pieces out of order, and the core then sends many of them twice.
-		if now.Before(w.rest) || w.cost() > quickest*5/2 || !slices.ContainsFunc(w.ports, func(p *lookupPort) bool { return p.alive }) {
+		if now.Before(w.rest) || w.cost() > quickest*5/2 || !w.answers() {
 			continue
 		}
 		if w.have < 1 || w.under >= max(8, int(w.rate*.35)) { // more would only stand in line somewhere on the way, and get lost there

@@ -134,6 +134,7 @@ type search struct {
 	prefer  []Pick // what worked here before, tried first
 	now     *Pick  // the route in use: always measured alone, so that the winner can be compared with it
 	saver   bool   // spare the data volume (phone lines)
+	others  bool   // there are others than configs inside name lookups, which then only have a turn when none of those gets through
 
 	open    func(Route) (tunnel, error)
 	greet   func(ctx context.Context, addr string) bool
@@ -181,6 +182,7 @@ func newSearch(line Line, plain dialFunc, configs []*Config, network Network, no
 	}
 	for _, c := range configs {
 		s.entries = append(s.entries, &entry{Config: c})
+		s.others = s.others || c.Link.zone == "" && (now == nil || c.Key != now.Config)
 	}
 	s.reset()
 	return s
@@ -259,7 +261,7 @@ func (s *search) run(ctx context.Context) (picks []Pick, dead []string, err erro
 	}
 	end() // what is still being tried has had its chance
 	for _, e := range s.entries {
-		if len(e.passed) == 0 {
+		if len(e.passed) == 0 && (e.Link.zone == "" || e.row.State != "waiting") { // one that never had its turn is not dead
 			dead = append(dead, e.Key)
 		}
 	}
@@ -400,14 +402,14 @@ var closed = func() <-chan time.Time { c := make(chan time.Time); close(c); retu
 type job struct {
 	r              *runner
 	later, another bool
-	last           bool // only when no other config has got through for a while
+	last           bool // only when no other config gets through for a while
 }
 
 func (s *search) earlyJobs() (jobs []job) {
 	for _, p := range s.prefer { // what worked here last time goes first
 		for _, e := range s.entries {
 			if e.Key == p.Config && len(jobs) < 4 {
-				jobs = append(jobs, job{r: &runner{e: e, setup: p.Setup, addr: p.Addr}})
+				jobs = append(jobs, job{r: &runner{e: e, setup: p.Setup, addr: p.Addr}, last: s.lastly(e)})
 			}
 		}
 	}
@@ -415,8 +417,11 @@ func (s *search) earlyJobs() (jobs []job) {
 	// others and then refuses every site.
 	for round, try := range []struct{ door, place int }{{0, 0}, {0, 1}, {1, 0}, {0, 2}} {
 		for _, e := range s.entries {
+			if e.Link.zone != "" && slices.ContainsFunc(jobs, func(j job) bool { return j.r.e == e }) {
+				continue // there is only one way for it
+			}
 			if d, a := e.Link.doors(e.Front, false), s.addrs(e); try.door < len(d) && try.place < len(a) {
-				jobs = append(jobs, job{&runner{e: e, setup: d[try.door], addr: a[try.place]}, round > 0, e.Front && try.place > 0, e.Link.zone != ""})
+				jobs = append(jobs, job{&runner{e: e, setup: d[try.door], addr: a[try.place]}, round > 0, e.Front && try.place > 0, s.lastly(e)})
 			}
 		}
 	}
@@ -503,6 +508,15 @@ func (s *search) knock(ctx, quiet context.Context, jobs []job, handed func()) {
 		wg.Go(func() {
 			defer func() { <-busy }()
 			e := j.r.e
+			if j.last {
+				select {
+				case <-s.first:
+					return
+				case <-ctx.Done():
+					return
+				case <-time.After(3 * time.Second):
+				}
+			}
 			s.mu.Lock()
 			skip := j.later && e.heard > 0 || j.another && s.carries[s.places[0]]
 			if !skip && e.row.State == "waiting" {
@@ -512,12 +526,7 @@ func (s *search) knock(ctx, quiet context.Context, jobs []job, handed func()) {
 			if skip {
 				return
 			}
-			if j.last {
-				select {
-				case <-s.first:
-				case <-time.After(3 * time.Second):
-				case <-ctx.Done():
-				}
+			if e.Link.zone != "" { // it takes its time at first, and a few pages more would only fill it
 				s.ask(ctx, quiet, j.r, 12*time.Second, 0)
 				return
 			}
@@ -632,7 +641,9 @@ func (s *search) learnKeys(ctx context.Context) {
 func (s *search) findEdges(ctx context.Context) {
 	var good, linked []string
 	for _, p := range s.prefer {
-		good = append(good, p.Addr)
+		if isCloudflare(p.Addr) {
+			good = append(good, p.Addr)
+		}
 	}
 	here := len(good) // what follows was good elsewhere
 	for _, e := range s.entries {
@@ -730,9 +741,8 @@ func (s *search) field() (field []*runner) {
 	byCost := func(a, b *runner) int { return cmp.Compare(a.cost(), b.cost()) }
 	common := s.common()
 	var more []*runner
-	others := slices.ContainsFunc(s.entries, func(e *entry) bool { return len(e.passed) > 0 && e.Link.zone == "" })
 	for _, e := range s.entries {
-		if len(e.passed) == 0 || e.Link.zone != "" && others { // name lookups carry a hundredth of what the line does
+		if len(e.passed) == 0 || s.spared(e) {
 			continue
 		}
 		slices.SortStableFunc(e.passed, byCost)
@@ -754,6 +764,15 @@ func (s *search) field() (field []*runner) {
 	}
 	slices.SortStableFunc(field, byCost)
 	return append(sample(more, min(max(12-len(field), 2), 5)), field...)
+}
+
+// lastly says whether a config only has a turn when no other one gets through: name lookups carry a hundredth of what a line does, and
+// the less they are used, the longer nobody minds them.
+func (s *search) lastly(e *entry) bool { return e.Link.zone != "" && s.others }
+
+// spared says whether a config stays out of the race, because others have got through since it had its turn. Call with mu held.
+func (s *search) spared(e *entry) bool {
+	return s.lastly(e) && slices.ContainsFunc(s.entries, func(o *entry) bool { return o.Link.zone == "" && len(o.passed) > 0 })
 }
 
 // sample takes the first of some routes and fills up with others on a random address, whichever.
@@ -1204,7 +1223,7 @@ func (s *search) late() (late []*runner) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	for _, e := range s.entries {
-		if len(e.passed) > 0 && !slices.ContainsFunc(e.passed, func(r *runner) bool { return r.alone || r.share > 0 }) {
+		if len(e.passed) > 0 && !s.spared(e) && !slices.ContainsFunc(e.passed, func(r *runner) bool { return r.alone || r.share > 0 }) {
 			late = append(late, slices.MinFunc(e.passed, byWorth))
 		}
 	}

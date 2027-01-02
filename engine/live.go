@@ -297,7 +297,7 @@ func StartLive(s Spec) (*Live, error) {
 		"dns":       obj{"tag": "names", "servers": servers, "queryStrategy": "UseIPv4"},
 	}
 	if s.narrow() { // many programs share a connection there. One that stops reading, a paused video, must not hold the others up at once
-		cfg["policy"] = obj{"levels": obj{"0": obj{"bufferSize": 16 << 10}}} // KB for each
+		cfg["policy"] = obj{"levels": obj{"0": obj{"bufferSize": 4 << 10}}} // KB for each
 	}
 	inst, err := startCore(cfg, routes, apps)
 	if err != nil {

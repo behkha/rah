@@ -17,6 +17,7 @@ import (
 	"math/rand/v2"
 	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"slices"
 	"strconv"
@@ -285,6 +286,7 @@ func (w *madeUp) add(kind, name string, x way) {
 		"grpc":    "vless://%s@104.17.38.244:8443?type=grpc&security=tls&sni=a%d.example.com&host=a%d.example.com&serviceName=g",
 		"ws":      "vless://%s@104.17.38.244:2087?type=ws&security=tls&sni=a%d.example.com&host=a%d.example.com&path=%%2Fw",
 		"plain":   "vless://%s@104.17.38.244:2086?type=httpupgrade&security=none&sni=a%d.example.com&host=a%d.example.com&path=%%2Fh",
+		"dns":     "vless://%s@z%d.example.com:53?type=kcp&security=none&x=%d&fm=FM",
 		"reality": "vless://%s@192.0.2.10:443?type=tcp&security=reality&flow=xtls-rprx-vision&pbk=%[1]s&sni=b%[2]d.example.com&fp=chrome&x=%[3]d",
 	}[kind]
 	link = fmt.Sprintf(link, id, n, n)
@@ -292,12 +294,13 @@ func (w *madeUp) add(kind, name string, x way) {
 		link = strings.Replace(link, "192.0.2.10", fmt.Sprintf("198.51.%d.%d", 100+n/250, 1+n%250), 1)
 		link = strings.Replace(link, "pbk="+id, "pbk=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA", 1)
 	}
+	link = strings.Replace(link, "FM", url.QueryEscape(fmt.Sprintf(`{"udp":[{"type":"xdns","settings":{"domains":[{"names":["z%d.example.com"]}]}}]}`, n)), 1)
 	l, err := ParseLink(link + "#" + name)
 	if err != nil {
 		panic(err)
 	}
 	if x.trips == 0 {
-		x.trips = map[string]int{"xhttp": 2, "grpc": 2, "ws": 3, "plain": 2, "reality": 2}[kind]
+		x.trips = map[string]int{"xhttp": 2, "grpc": 2, "ws": 3, "plain": 2, "reality": 2, "dns": 1}[kind]
 		x.warm = map[string]int{"xhttp": 3, "grpc": 1}[kind]
 	}
 	w.ways[name] = x
@@ -411,6 +414,17 @@ func madeUpLines() map[string]func() *madeUp {
 			}
 			return seven(w, func(string, string, *way) {})
 		},
+		"dns beside others: it must not have a turn, though it would be the quickest to answer": func() *madeUp {
+			w := seven(base("dns beside others", 60, 30, 200), func(string, string, *way) {})
+			w.add("dns", "dns-10", way{rtt: -150 * time.Millisecond, down: 4, up: 0.6})
+			return w
+		},
+		"dns alone: everything else is shut": func() *madeUp {
+			w := seven(base("dns alone", 60, 30, 130), func(string, string, *way) {})
+			w.edge = func(string) way { return way{loss: 1} }
+			w.add("dns", "dns-10", way{down: 4, up: 0.6})
+			return w
+		},
 		"single: one config": func() *madeUp { w := base("single", 60, 30, 130); w.add("xhttp", "xhttp-1", way{}); return w },
 		"list: 120 servers, two thirds dead": func() *madeUp {
 			w := base("list", 80, 40, 60)
@@ -509,6 +523,9 @@ func LabWorlds(only string, times int) {
 					m := w.truth(Route{Link: c.Link, Front: c.Front, Addr: p.Addr, Setup: p.Setup})
 					said += fmt.Sprintf("   %-10s worth %5.2f, best %-10s %5.2f: %3.0f%% worse   it is %3.0f/%3.0f, said %3.0f/%3.0f   %d of %d found, %d dead   %s", p.Name, m.Score(), which, best, 100*(m.Score()/best-1), m.Down, m.Up, p.M.Down, p.M.Up,
 						len(w.list)-len(dead), alive, len(dead), p.Setup.Words())
+				}
+				if slices.ContainsFunc(picks, func(p Pick) bool { return strings.HasPrefix(p.Name, "dns") }) {
+					said += "   DNS IS AMONG THE PICKS"
 				}
 				mu.Lock()
 				lines[name] = append(lines[name], said)

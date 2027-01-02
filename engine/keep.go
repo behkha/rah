@@ -304,6 +304,9 @@ func (a *App) firstAnswering(ctx context.Context, picks []Pick) (p Pick, ok bool
 	a.mu.Lock()
 	iface := a.line.Iface
 	a.mu.Unlock()
+	// Name lookups come last: on a bad day they may answer sooner than a config that carries a hundred times as much.
+	picks = slices.Clone(picks)
+	slices.SortStableFunc(picks, func(p, q Pick) int { return b2i(a.lookups(p)) - b2i(a.lookups(q)) })
 	answers := make(chan int, len(picks))
 	for i, p := range picks {
 		go func() {
@@ -320,13 +323,13 @@ func (a *App) firstAnswering(ctx context.Context, picks []Pick) (p Pick, ok bool
 		select {
 		case i := <-answers:
 			if i >= 0 && (best < 0 || i < best) {
+				if best < 0 || a.lookups(picks[best]) && !a.lookups(picks[i]) {
+					grace = time.After(map[bool]time.Duration{true: 4 * time.Second, false: 700 * time.Millisecond}[a.lookups(picks[i])])
+				}
 				best = i
 			}
 			if best == 0 {
 				return picks[0], true
-			}
-			if best > 0 && grace == nil {
-				grace = time.After(700 * time.Millisecond)
 			}
 		case <-grace:
 			return picks[best], true
@@ -338,6 +341,12 @@ func (a *App) firstAnswering(ctx context.Context, picks []Pick) (p Pick, ok bool
 		return Pick{}, false
 	}
 	return picks[best], true
+}
+
+// lookups says whether a route runs inside name lookups, the last resort.
+func (a *App) lookups(p Pick) bool {
+	c := a.has(p.Config)
+	return c != nil && c.Link.zone != ""
 }
 
 func knockOnce(ctx context.Context, r Route, iface string) bool {
@@ -429,14 +438,13 @@ func (a *App) health(ctx context.Context, c *conn) time.Duration {
 			a.mu.Lock()
 			open := a.reach == ReachWorld
 			a.mu.Unlock()
-			switch {
-			case c.sought.IsZero(): // a search has just ended
-				c.sought, c.open = time.Now(), open
-			case time.Since(c.sought) > narrowPause || open && !c.open:
+			n, _ := a.store.network(c.key)
+			if last := min(time.Since(n.Checked), time.Since(c.sought)); last > narrowPause || open && !c.open && last > time.Minute {
 				note("the connection runs inside name lookups: is there anything better by now?")
-				c.sought, c.open = time.Now(), open
+				c.sought = time.Now()
 				a.search(false, false)
 			}
+			c.open = open
 		}
 		return healthEvery
 	}
@@ -487,6 +495,9 @@ func (a *App) improve(ctx context.Context, c *conn, o *offer) {
 		return
 	}
 	best, score, known := picks[0], math.Inf(1), picks
+	if a.lookups(best) && !a.lookups(*now) { // should the one in use really be dead, health sees that soon enough
+		return
+	}
 	if o.left[now.Config] { // connected while the search ran, with a config it did not look at: that has not failed
 		n, _ := a.store.network(c.key)
 		known = n.Picks
@@ -495,6 +506,9 @@ func (a *App) improve(ctx context.Context, c *conn, o *offer) {
 		if p.same(*now) && time.Since(p.When) < freshFor {
 			score = p.M.Score()
 		}
+	}
+	if a.lookups(*now) && !a.lookups(best) {
+		score = math.Inf(1) // anything is better, whatever was measured
 	}
 	if best.same(*now) || best.M.Score() > 0.85*score {
 		if o.along == now.Config || o.asked && o.left[now.Config] {

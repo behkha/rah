@@ -50,7 +50,7 @@ func (r Route) outbound(tag, iface string) obj {
 	set := obj{"address": dial, "port": port}
 	if l.zone != "" {
 		// All programs share a few connections: each would ask on its own, and questions are what there is least of.
-		set["multiplex"] = obj{"maxInnerConns": 16, "xudpMaxInnerConns": 16, "xudpProxyUDP443": "reject"}
+		set["multiplex"] = obj{"maxInnerConns": 8, "xudpMaxInnerConns": 8, "xudpProxyUDP443": "reject"}
 		sock["mark"] = lookupMark
 		room := lookupRoom(l.zone)
 		stream["kcpSettings"] = obj{"mtu": room, "tti": 50, "uplinkCapacity": 1, "downlinkCapacity": 20, "maxSendingWindow": 200 * room}
