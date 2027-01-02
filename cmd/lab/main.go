@@ -41,6 +41,11 @@ func main() {
 		engine.LabHosts(text)
 		return
 	}
+	if os.Getenv("LAB") == "proxy" {
+		port, _ := strconv.Atoi(os.Getenv("PORT"))
+		engine.LabProxy(text, port)
+		return
+	}
 	if os.Getenv("LAB") == "pass" {
 		engine.LabPass(text)
 		return

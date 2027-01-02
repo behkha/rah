@@ -30,7 +30,8 @@ type Link struct {
 	publicKey, shortID, spiderX, mldsa                                                 string
 	obfs, obfsPassword, up, down, cipher, pinned                                       string
 	alterID                                                                            int
-	pings                                                                              bool // Hysteria2 inside pings, see echo.go
+	pings                                                                              bool   // Hysteria2 inside pings, see echo.go
+	zone                                                                               string // inside questions for names in this zone, see lookup.go
 	extra                                                                              json.RawMessage
 }
 
@@ -102,7 +103,12 @@ func parseURL(raw string) (*Link, error) {
 	if l.Security == "reality" && l.publicKey == "" {
 		return nil, errors.New("the REALITY link has no public key")
 	}
-	if l.Network, err = network(q.Get("type")); err != nil {
+	if t := strings.ToLower(q.Get("type")); t == "kcp" || t == "mkcp" {
+		if l.zone, err = zoneIn(q.Get("fm")); err != nil {
+			return nil, err
+		}
+		l.Network, l.Address = "kcp", l.zone // the server is never dialled: its zone is all the name servers need
+	} else if l.Network, err = network(t); err != nil {
 		return nil, err
 	}
 	if x := q.Get("extra"); x != "" {
@@ -116,6 +122,27 @@ func parseURL(raw string) (*Link, error) {
 		l.host = h
 	}
 	return l, nil
+}
+
+// zoneIn reads which zone a link travels in, in the core's own words ("finalmask"). mKCP goes no other way here.
+func zoneIn(text string) (string, error) {
+	var m struct {
+		UDP []struct {
+			Type     string `json:"type"`
+			Settings struct {
+				Domains []struct {
+					Names []string `json:"names"`
+				} `json:"domains"`
+			} `json:"settings"`
+		} `json:"udp"`
+	}
+	if text != "" && json.Unmarshal([]byte(text), &m) != nil {
+		return "", errors.New("the link's finalmask settings are damaged")
+	}
+	if len(m.UDP) != 1 || m.UDP[0].Type != "xdns" || len(m.UDP[0].Settings.Domains) == 0 || len(m.UDP[0].Settings.Domains[0].Names) == 0 {
+		return "", errors.New("mKCP is supported inside DNS only")
+	}
+	return m.UDP[0].Settings.Domains[0].Names[0], nil
 }
 
 func network(t string) (string, error) {
@@ -342,7 +369,7 @@ func (l *Link) hostHeader() string { return first(l.host, l.domain()) }
 
 // CanFront says whether the link's kind can pass through a CDN at all.
 func (l *Link) CanFront() bool {
-	if l.Security == "reality" || l.Network == "hysteria" || l.Network == "tcp" || l.Protocol == "ss" || l.domain() == "" {
+	if l.Security == "reality" || l.Network == "hysteria" || l.Network == "tcp" || l.Protocol == "ss" || l.zone != "" || l.domain() == "" {
 		return false
 	}
 	if l.Security == "tls" {
@@ -364,6 +391,8 @@ func (l *Link) Kind() string {
 		return "Shadowsocks"
 	case l.pings:
 		return "ICMP"
+	case l.zone != "":
+		return "DNS"
 	}
 	return map[string]string{"tcp": "TCP", "ws": "WebSocket", "grpc": "gRPC", "xhttp": "XHTTP", "httpupgrade": "HTTPUpgrade",
 		"hysteria": "Hysteria2"}[l.Network]
@@ -371,7 +400,7 @@ func (l *Link) Kind() string {
 
 // Label describes the link by what it is, for configs that carry several names.
 func (l *Link) Label() string {
-	if l.pings { // pings have no port
+	if l.pings || l.zone != "" { // these have no port
 		return l.Kind()
 	}
 	return fmt.Sprintf("%s %d", l.Kind(), l.Port)
@@ -381,6 +410,10 @@ func (l *Link) Label() string {
 // (mux, and in a vmess link the fragment) is said beside it.
 func (r Route) ForOtherApps(name string) string {
 	l, addr := r.Link, r.addr()
+	if l.zone != "" { // nothing about it changes from network to network
+		raw, _, _ := strings.Cut(l.Raw, "#")
+		return raw + "#" + url.PathEscape(name)
+	}
 	port := first2(r.Setup.Port, l.Port)
 	host, sni := l.host, l.serverName()
 	switch r.Setup.Name {

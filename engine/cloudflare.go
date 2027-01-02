@@ -1,9 +1,13 @@
 package engine
 
 import (
+	"context"
 	"math/rand/v2"
 	"net/netip"
+	"slices"
 	"strings"
+	"sync"
+	"time"
 )
 
 var (
@@ -74,6 +78,69 @@ func randomEdges(n int) []string {
 		}
 	}
 	return out
+}
+
+// On the day everything abroad was shut (2 January 2027), three Cloudflare addresses in a hundred stayed open, each for itself and not
+// whole ranges, and configs ran at full speed through them. Nobody knows such a list by heart, so it takes many knocks to find some.
+var opened struct {
+	sync.Mutex
+	edges []string  // found so the last time
+	when  time.Time // that was
+}
+
+// openEdges are the addresses the last look around has found open.
+func openEdges() []string {
+	opened.Lock()
+	defer opened.Unlock()
+	return slices.Clone(opened.edges)
+}
+
+// lookAround knocks on hundreds of Cloudflare addresses, one in each /24, until enough take a connection. It does so once a minute at
+// most: a line that is cut off is looked at every few seconds.
+func lookAround(ctx context.Context, line Line, enough int) []string {
+	opened.Lock()
+	if time.Since(opened.when) < time.Minute {
+		defer opened.Unlock()
+		return slices.Clone(opened.edges)
+	}
+	opened.when = time.Now()
+	opened.Unlock()
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	var mu sync.Mutex
+	var out []string
+	var wg sync.WaitGroup
+	pace := time.NewTicker(3 * time.Millisecond) // a home router loses connections when they come all at once
+	defer pace.Stop()
+knocking:
+	for _, a := range randomEdges(900) {
+		select {
+		case <-pace.C:
+		case <-ctx.Done():
+			break knocking
+		}
+		wg.Go(func() {
+			ctx, stop := context.WithTimeout(ctx, 1500*time.Millisecond)
+			defer stop()
+			c, err := line.Dial(ctx, "tcp", a+":443")
+			if err != nil {
+				return
+			}
+			c.Close()
+			mu.Lock()
+			defer mu.Unlock()
+			if out = append(out, a); len(out) >= enough {
+				cancel()
+			}
+		})
+	}
+	wg.Wait()
+	opened.Lock()
+	defer opened.Unlock()
+	if len(out) > 0 {
+		opened.edges = out
+	}
+	return slices.Clone(opened.edges)
 }
 
 // knownEdges are Cloudflare addresses from different ranges, so no name lookup is needed (the local DNS may lie).

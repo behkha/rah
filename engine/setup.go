@@ -117,7 +117,7 @@ func (l *Link) doors(front, ech bool) (out []Setup) {
 		return
 	}
 	switch {
-	case l.Network == "hysteria" || l.Protocol == "ss":
+	case l.Network == "hysteria" || l.Protocol == "ss" || l.zone != "":
 		return []Setup{{}}
 	case l.Security == "reality":
 		out = []Setup{{}, {Look: "safari"}, {Look: "firefox"}, {Hello: HelloSplit}, {Hello: HelloTCP}}
@@ -156,7 +156,9 @@ func (l *Link) doors(front, ech bool) (out []Setup) {
 }
 
 // canMux: the core shares connections itself only for VLESS without a flow and for VMess.
-func (l *Link) canMux() bool { return l.Protocol == "vless" && l.flow == "" || l.Protocol == "vmess" }
+func (l *Link) canMux() bool {
+	return l.Protocol == "vless" && l.flow == "" && l.zone == "" || l.Protocol == "vmess" // in name lookups it is always on
+}
 
 // knobs lists every change of a single setting to base that fits the link, for finding what makes a working config faster, likeliest
 // first.

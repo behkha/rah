@@ -11,6 +11,7 @@ import (
 	"io"
 	"net/http"
 	"net/netip"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -175,12 +176,28 @@ const (
 
 // Look asks the plain line for its public address, without the local DNS and without any VPN that is on.
 func (l Line) Look(whole context.Context) (Identity, Reach) {
-	ctx, cancel := context.WithTimeout(whole, 7*time.Second)
+	ctx, cancel := context.WithTimeout(whole, 9*time.Second)
 	defer cancel()
 	type answer struct{ ip, loc string }
-	found := make(chan answer, 2*len(knownEdges))
+	edges := append(slices.Clone(knownEdges), openEdges()...)
+	found := make(chan answer, 2*len(edges)+8)
 	var wg sync.WaitGroup
-	for _, edge := range knownEdges {
+	wg.Go(func() { // none of those: some others may be open
+		if pause(ctx, 2500*time.Millisecond); ctx.Err() != nil {
+			return
+		}
+		for _, edge := range lookAround(ctx, l, 8) {
+			wg.Go(func() {
+				if ip, loc := trace(ctx, l.Dial, edge, true); ip != "" {
+					select {
+					case found <- answer{ip, loc}:
+					default:
+					}
+				}
+			})
+		}
+	})
+	for _, edge := range edges {
 		for _, secure := range []bool{true, false} {
 			wg.Add(1)
 			go func() {

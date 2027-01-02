@@ -97,6 +97,9 @@ python3 build/test/flows.py /tmp/far/configs.txt
 ```
 - That one goes out the way this computer does. With no VPN on, in Iran, it gets no page, and the first connection fails: use the real configs then.
 - On a line that is cut off from the world these fail by nature: network recognised, GitHub, connect without configs.
+- After a change to `lookup.go` (a config inside name lookups): `LAB=proxy PORT=33800 lab link.txt` offers every config of a list as a SOCKS proxy and
+  prints each second what every name server gave. Load it both ways for 20 s, then open pages for a minute: a connection that stalls shows
+  only after thousands of questions. A search with a list whose other configs are dead shows that it comes up as the last resort.
 - A half that ends with a traceback leaves its server on port 8873 or 8874, and the next run talks to that one. End it first.
 
 ## 4. The window

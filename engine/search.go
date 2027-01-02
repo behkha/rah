@@ -119,7 +119,7 @@ func (r *runner) openly() bool {
 
 // byWorth ranks routes with what is known about their speed. Call with the search's mu held.
 func byWorth(a, b *runner) int {
-	return cmp.Or(b2i(a.setup.Mux > 0)-b2i(b.setup.Mux > 0), cmp.Compare(a.m.Score(), b.m.Score()), cmp.Compare(a.cost(), b.cost()))
+	return cmp.Or(b2i(a.e.Link.zone != "")-b2i(b.e.Link.zone != ""), b2i(a.setup.Mux > 0)-b2i(b.setup.Mux > 0), cmp.Compare(a.m.Score(), b.m.Score()), cmp.Compare(a.cost(), b.cost()))
 }
 
 func (r *runner) is(p Pick) bool {
@@ -136,7 +136,8 @@ type search struct {
 
 	open    func(Route) (tunnel, error)
 	greet   func(ctx context.Context, addr string) bool
-	onFirst func(Route) // called once, with the first route that lets a page through
+	around  func(ctx context.Context) []string // more addresses, where few of the first ones answer
+	onFirst func(Route)                        // called once, with the first route that lets a page through
 	report  func(Progress)
 
 	wg       sync.WaitGroup // everything that runs beside the search
@@ -150,6 +151,7 @@ type search struct {
 	keys     chan struct{}     // closed when they are there
 	edges    []string          // Cloudflare addresses that answer here, quickest first
 	places   []string          // three of them, on which every config begins
+	wide     chan struct{}     // closed when enough addresses are known, or no more are looked for
 	heard    []*runner         // routes with a first page
 	first    chan struct{}     // closed with the first of them
 	carries  map[string]bool   // addresses that have carried a page
@@ -166,6 +168,7 @@ func newSearch(line Line, plain dialFunc, configs []*Config, network Network, no
 	s := &search{plain: plain, now: now, saver: saver, ech: map[string]string{}}
 	s.open = func(r Route) (tunnel, error) { return OpenTunnel(r, line.Iface) }
 	s.greet = func(ctx context.Context, addr string) bool { return greet(ctx, line, addr) }
+	s.around = func(ctx context.Context) []string { return lookAround(ctx, line, 24) }
 	if now != nil && now.Setup.Mux > 0 { // earlier versions took mux for the fastest, see knobs: nothing has to be clearly better than that
 		s.now = nil
 	}
@@ -195,7 +198,7 @@ func (s *search) reset() {
 	s.est = [stages]float64{1, 2, 2.5, searchTakes[0] - 5.5 + searchTakes[1]*float64(len(s.entries))}
 	s.edges, s.places, s.heard, s.best = nil, nil, nil, nil
 	s.small, s.cap, s.slow, s.began = false, 0, map[string]bool{}, time.Now()
-	s.first, s.keys, s.carries = make(chan struct{}), make(chan struct{}), map[string]bool{}
+	s.first, s.keys, s.wide, s.carries = make(chan struct{}), make(chan struct{}), make(chan struct{}), map[string]bool{}
 	s.down, s.up = 0, 0
 }
 
@@ -369,7 +372,13 @@ func (s *search) passStage(ctx context.Context) []*runner {
 	other := make(chan struct{})
 	s.wg.Go(func() { defer close(other); s.spread(ctx, quiet) })
 	<-handed
-	patience := time.After(min(max(1800*time.Millisecond, 3*took), 6*time.Second))
+	wait := min(max(1800*time.Millisecond, 3*took), 6*time.Second)
+	s.mu.Lock()
+	if n := len(s.edges); n > 0 && n < 12 { // see spread
+		wait = 7 * time.Second
+	}
+	s.mu.Unlock()
+	patience := time.After(wait)
 	for _, done := range []chan struct{}{early, other} {
 		select {
 		case <-done:
@@ -398,6 +407,7 @@ var closed = func() <-chan time.Time { c := make(chan time.Time); close(c); retu
 type job struct {
 	r              *runner
 	later, another bool
+	last           bool // only when no other config has got through for a while
 }
 
 func (s *search) earlyJobs() (jobs []job) {
@@ -413,7 +423,7 @@ func (s *search) earlyJobs() (jobs []job) {
 	for round, try := range []struct{ door, place int }{{0, 0}, {0, 1}, {1, 0}, {0, 2}} {
 		for _, e := range s.entries {
 			if d, a := e.Link.doors(e.Front, false), s.addrs(e); try.door < len(d) && try.place < len(a) {
-				jobs = append(jobs, job{&runner{e: e, setup: d[try.door], addr: a[try.place]}, round > 0, e.Front && try.place > 0})
+				jobs = append(jobs, job{&runner{e: e, setup: d[try.door], addr: a[try.place]}, round > 0, e.Front && try.place > 0, e.Link.zone != ""})
 			}
 		}
 	}
@@ -506,9 +516,19 @@ func (s *search) knock(ctx, quiet context.Context, jobs []job, handed func()) {
 				e.row.State = "trying"
 			}
 			s.mu.Unlock()
-			if !skip {
-				s.ask(ctx, quiet, j.r, limit, pages)
+			if skip {
+				return
 			}
+			if j.last {
+				select {
+				case <-s.first:
+				case <-time.After(3 * time.Second):
+				case <-ctx.Done():
+				}
+				s.ask(ctx, quiet, j.r, 12*time.Second, 0)
+				return
+			}
+			s.ask(ctx, quiet, j.r, limit, pages)
 		})
 	}
 	handed()
@@ -628,8 +648,10 @@ func (s *search) findEdges(ctx context.Context) {
 		}
 	}
 	if !slices.ContainsFunc(s.entries, func(e *entry) bool { return e.Front }) {
+		close(s.wide)
 		return
 	}
+	linked = append(openEdges(), linked...)
 	n := 180
 	if s.saver {
 		n = 90
@@ -637,14 +659,26 @@ func (s *search) findEdges(ctx context.Context) {
 	good = slices.Concat(good, linked[:min(14, len(linked))], knownEdges)
 	all := slices.Concat(good, randomEdges(n))
 	all = slices.DeleteFunc(slices.Compact(slices.Sorted(slices.Values(all))), func(a string) bool { return !opensPages(a) })
-	s.wg.Go(func() {
-		pool(ctx, len(all), all, func(a string) {
-			if s.greet(ctx, a) {
-				s.mu.Lock()
+	meet := func(a string) {
+		if s.greet(ctx, a) {
+			s.mu.Lock()
+			if !slices.Contains(s.edges, a) {
 				s.edges = append(s.edges, a)
-				s.mu.Unlock()
 			}
-		})
+			s.mu.Unlock()
+		}
+	}
+	s.wg.Go(func() { pool(ctx, len(all), all, meet) })
+	s.wg.Go(func() {
+		defer close(s.wide)
+		pause(ctx, time.Second)
+		s.mu.Lock()
+		few := len(s.edges) < 12
+		s.mu.Unlock()
+		if few && s.around != nil && ctx.Err() == nil { // a line that lets few of them through: it takes more to find good ones
+			more := s.around(ctx)
+			pool(ctx, len(more), more, meet)
+		}
 	})
 	for t0 := time.Now(); ctx.Err() == nil && time.Since(t0) < 3*time.Second; pause(ctx, 20*time.Millisecond) {
 		s.mu.Lock()
@@ -689,6 +723,16 @@ func (s *search) spread(ctx, quiet context.Context) {
 	if lead == nil {
 		return
 	}
+	if len(near) < 12 { // more are being looked for
+		select {
+		case <-s.wide:
+		case <-time.After(5 * time.Second):
+		case <-ctx.Done():
+		}
+		s.mu.Lock()
+		near = slices.Clone(s.edges)
+		s.mu.Unlock()
+	}
 	// The quickest to answer, and as many others: the nearest are not always the fastest.
 	n := 12
 	if s.saver {
@@ -711,8 +755,9 @@ func (s *search) field() (field []*runner) {
 	byCost := func(a, b *runner) int { return cmp.Compare(a.cost(), b.cost()) }
 	common := s.common()
 	var more []*runner
+	others := slices.ContainsFunc(s.entries, func(e *entry) bool { return len(e.passed) > 0 && e.Link.zone == "" })
 	for _, e := range s.entries {
-		if len(e.passed) == 0 {
+		if len(e.passed) == 0 || e.Link.zone != "" && others { // name lookups carry a hundredth of what the line does
 			continue
 		}
 		slices.SortStableFunc(e.passed, byCost)

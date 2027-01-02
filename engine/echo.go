@@ -32,6 +32,9 @@ type echoDialer struct{ internet.SystemDialer }
 func init() { internet.UseAlternativeSystemDialer(echoDialer{&internet.DefaultSystemDialer{}}) }
 
 func (d echoDialer) Dial(ctx context.Context, from xnet.Address, to xnet.Destination, opt *internet.SocketConfig) (net.Conn, error) {
+	if opt != nil && opt.Mark == lookupMark {
+		return dialLookups(to.Address.String(), opt.Interface)
+	}
 	if opt == nil || opt.Mark != echoMark {
 		return d.SystemDialer.Dial(ctx, from, to, opt)
 	}

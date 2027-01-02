@@ -63,7 +63,7 @@ func serverNames(ctx context.Context, links []*Link, plain dialFunc, known map[s
 	}
 	names, ch, n := map[string][]string{}, make(chan answer), 0
 	for _, l := range links {
-		if _, seen := names[l.Address]; isIP(l.Address) || seen {
+		if _, seen := names[l.Address]; isIP(l.Address) || l.zone != "" || seen {
 			continue
 		}
 		if list, asked := known[l.Address]; asked {
@@ -87,7 +87,7 @@ func gather(links []*Link, names map[string][]string, resolved map[string]string
 	byKey := map[string]*Config{}
 	for _, l := range links {
 		addrs := []string{l.Address}
-		if !isIP(l.Address) {
+		if !isIP(l.Address) && l.zone == "" {
 			addrs = names[l.Address]
 			if len(addrs) == 0 && resolved[l.Address] != "" {
 				addrs = []string{resolved[l.Address]}
@@ -104,7 +104,7 @@ func gather(links []*Link, names map[string][]string, resolved map[string]string
 		} else if c.Name != l.Name {
 			c.Name = l.Label() // one config under several names
 		}
-		if isIP(l.Address) || !front {
+		if isIP(l.Address) || !front { // for a config inside name lookups the zone stands for the address
 			for _, a := range addrs {
 				if !slices.Contains(c.Addrs, a) {
 					c.Addrs = append(c.Addrs, a)

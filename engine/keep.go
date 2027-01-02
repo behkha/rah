@@ -20,6 +20,7 @@ const (
 	freshFor     = 3 * 24 * time.Hour // results older than this are renewed after connecting
 	healthEvery  = 15 * time.Second
 	recheckPause = 20 * time.Minute
+	narrowPause  = 5 * time.Minute // between searches for something better than name lookups
 	idle         = time.Hour
 )
 
@@ -39,6 +40,8 @@ type conn struct {
 	watch  *watch    // what the log says about it
 	fails  int
 	again  time.Time // when the route in use last got a second chance
+	sought time.Time // when something better than name lookups was last looked for
+	open   bool      // whether the line reached the world then
 
 	until   context.Context // no page is waited for any longer once this ends, see untilBetter. nil: nothing better is coming
 	hurried bool            // that has happened since the last connection that stood, and does not happen twice
@@ -156,8 +159,14 @@ func (a *App) establish(ctx context.Context, c *conn) time.Duration {
 		if pinned != nil {
 			return a.failed(ctx, c, &Note{Kind: "warn", Text: pinned.Name + " doesn’t get through here.", Label: "Use the best one", Do: "best"})
 		}
-		if cut {
-			return a.failed(ctx, c, nil) // the window says what is wrong with the line
+		if cut { // the window says what is wrong with the line
+			a.mu.Lock()
+			_, part := a.chosen()
+			a.mu.Unlock()
+			if part {
+				return a.failed(ctx, c, noneOf(true, "gets through here", "retry"))
+			}
+			return a.failed(ctx, c, nil)
 		}
 		return a.failed(ctx, c, a.explain(ctx))
 	}
@@ -416,6 +425,18 @@ func (a *App) health(ctx context.Context, c *conn) time.Duration {
 			c.recent = nil
 			a.set(func() { a.rechecks = time.Now() })
 			a.search(true, false)
+		} else if c.spec.narrow() && a.mayMove(c.key) {
+			a.mu.Lock()
+			open := a.reach == ReachWorld
+			a.mu.Unlock()
+			switch {
+			case c.sought.IsZero(): // a search has just ended
+				c.sought, c.open = time.Now(), open
+			case time.Since(c.sought) > narrowPause || open && !c.open:
+				note("the connection runs inside name lookups: is there anything better by now?")
+				c.sought, c.open = time.Now(), open
+				a.search(false, false)
+			}
 		}
 		return healthEvery
 	}

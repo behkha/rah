@@ -47,12 +47,18 @@ func (s Spec) route() (Route, error) {
 	return routeTo(s.Link, s.Front, s.Addr, s.Setup, s.ECH)
 }
 
+// narrow says whether everything goes through a few connections inside name lookups.
+func (s Spec) narrow() bool {
+	l, err := ParseLink(s.Link)
+	return err == nil && l.zone != ""
+}
+
 func routeTo(link string, front bool, addr string, setup Setup, ech string) (Route, error) {
 	l, err := ParseLink(link)
 	if err != nil {
 		return Route{}, err
 	}
-	if !isIP(addr) {
+	if !isIP(addr) && (l.zone == "" || addr != l.zone) {
 		return Route{}, errors.New("the server address is not known yet")
 	}
 	return Route{Link: l, Front: front, Addr: addr, Setup: setup, ECH: ech}, nil
@@ -284,12 +290,16 @@ func StartLive(s Spec) (*Live, error) {
 	if s.Iface != "" {
 		direct["streamSettings"] = obj{"sockopt": obj{"interface": s.Iface}}
 	}
-	inst, err := startCore(obj{
+	cfg := obj{
 		"log": obj{"loglevel": "none"}, "inbounds": inbounds,
 		"outbounds": append(outbounds, direct, obj{"tag": "dns", "protocol": "dns"}),
 		"routing":   obj{"domainStrategy": strategy, "rules": rules},
 		"dns":       obj{"tag": "names", "servers": servers, "queryStrategy": "UseIPv4"},
-	}, routes, apps)
+	}
+	if s.narrow() { // many programs share a connection there. One that stops reading, a paused video, must not hold the others up at once
+		cfg["policy"] = obj{"levels": obj{"0": obj{"bufferSize": 16 << 10}}} // KB for each
+	}
+	inst, err := startCore(cfg, routes, apps)
 	if err != nil {
 		return nil, err
 	}
@@ -386,7 +396,7 @@ func (v *Live) Swap(s Spec, way string) (err error) {
 // sameFrame says whether only routes differ between two specs, so that Swap is enough.
 func (s Spec) sameFrame(o Spec) bool {
 	hy := func(x Spec) bool { l, err := ParseLink(x.Link); return err == nil && l.carriesQUIC() }
-	return s.Iface == o.Iface && s.Port == o.Port && s.Own == o.Own && s.Whole == o.Whole && s.sameDoor(o) && s.IranDirect == o.IranDirect && hy(s) == hy(o) &&
+	return s.Iface == o.Iface && s.Port == o.Port && s.Own == o.Own && s.Whole == o.Whole && s.sameDoor(o) && s.IranDirect == o.IranDirect && hy(s) == hy(o) && s.narrow() == o.narrow() &&
 		sameServers(s.DNS, o.DNS) && s.RestDirect == o.RestDirect && slices.Equal(s.Rules, o.Rules) && slices.Equal(s.LineDNS, o.LineDNS) &&
 		slices.EqualFunc(s.Extra, o.Extra, func(x, y Exit) bool { return x.Way == y.Way && x.Own == y.Own })
 }
