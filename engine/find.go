@@ -14,6 +14,9 @@ type finding struct {
 	lineNo int
 	again  bool          // only the best known routes, once more
 	asked  bool          // the person wants it
+	wide   bool          // it looked for open addresses first, see open.go
+	opened *Opened       // and how that went
+	beside bool          // it only asks whether anything gets through but the name lookups in use, see prepare
 	part   bool          // the person chose which configs it looks at
 	looks  []*Config     // what it looks at
 	along  string        // the config in use, when it is not among those and runs along to be compared with them
@@ -147,6 +150,14 @@ func (a *App) search(again, asked bool) *finding {
 	f := &finding{cancel: cancel, key: a.id.Key, lineNo: a.lineNo, again: again, asked: asked, got: make(chan struct{}), done: make(chan struct{})}
 	a.find = f
 	n, _ := a.store.network(f.key)
+	s := a.prepare(f, n, again)
+	note("search: starts, %d of %d configs, only the best known again %v", len(f.looks), len(a.configs), again)
+	go a.runSearch(ctx, f, s, n)
+	return f
+}
+
+// prepare makes the search for a finding: what it looks at, and what it tells on the way. Call with mu held.
+func (a *App) prepare(f *finding, n Network, again bool) *search {
 	var configs []*Config
 	configs, f.part = a.chosen()
 	add := func(key string) bool {
@@ -159,7 +170,7 @@ func (a *App) search(again, asked bool) *finding {
 	}
 	var now *Pick
 	if a.phase == On && a.now != nil {
-		if now = a.now; add(now.Config) && asked {
+		if now = a.now; add(now.Config) && f.asked {
 			f.along = now.Config
 		}
 	}
@@ -168,13 +179,19 @@ func (a *App) search(again, asked bool) *finding {
 			add(p.Config)
 		}
 	}
+	if now != nil && !f.asked {
+		if c := a.config(now.Config); c != nil && c.Link.zone != "" { // measuring that as well would take the little it carries from the person
+			f.beside, now = true, nil
+			configs = slices.DeleteFunc(slices.Clone(configs), func(c *Config) bool { return c.Link.zone != "" })
+		}
+	}
 	if a.reach != ReachWorld { // the others have no chance now
 		configs = slices.DeleteFunc(slices.Clone(configs), func(c *Config) bool { return !c.direct() })
 	}
 	f.looks = configs
 	s := newSearch(a.line, a.plain.Dial, configs, n, now, a.line.Kind == "mobile" || byVolume[f.key])
 	s.report = func(p Progress) {
-		if !f.over() {
+		if p.Open = f.opened; !f.over() {
 			a.set(func() { a.progress = &p })
 		}
 	}
@@ -188,9 +205,7 @@ func (a *App) search(again, asked bool) *finding {
 			}
 		}
 	}
-	note("search: starts, %d of %d configs, only the best known again %v", len(configs), len(a.configs), again)
-	go a.runSearch(ctx, f, s, n)
-	return f
+	return s
 }
 
 func (a *App) runSearch(ctx context.Context, f *finding, s *search, n Network) {
@@ -223,8 +238,8 @@ func (a *App) runSearch(ctx context.Context, f *finding, s *search, n Network) {
 	if err != nil {
 		note("search: nothing got through in %.0f s: %v", time.Since(t0).Seconds(), err)
 		a.set(func() {
-			if a.phase != Connecting { // else keep explains it
-				a.note = noneOf(f.part, "got through in this search", "find")
+			if a.phase != Connecting && !f.beside { // else keep explains it, or it was to be expected
+				a.note = noneOf(f.part, "got through in this search", map[bool]string{false: "find", true: "scan"}[f.wide])
 			}
 		})
 		return

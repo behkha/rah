@@ -23,7 +23,7 @@ func LabFind(text string, saver bool) {
 		return
 	}
 	ctx := context.Background()
-	id, reach := line.Look(ctx)
+	id, reach := line.Look(ctx, nil)
 	fmt.Printf("%5.1fs line %s (%s) %s reach=%d operator=%s key=%s\n", time.Since(t0).Seconds(), line.Iface, line.Kind, line.IP, reach, id.Name, id.Key)
 	pw, err := plainWay(line)
 	if err != nil {

@@ -26,7 +26,7 @@
       <button class="end here" id="hereend"><span class="ip" id="hereip"></span><span class="land"><span id="hereland"></span><svg class="ic"><use href="#chev-i"/></svg></span></button>
       <button class="end there" id="thereend"><span class="ip" id="thereip"></span><span class="land"><span id="thereland"></span><svg class="ic"><use href="#chev-i"/></svg></span></button>
     </div>
-    <div class="look" id="look" hidden><span id="looktext"></span><div class="prog" id="prog"><i></i><i></i><i></i><i></i></div></div>
+    <div class="look" id="look" hidden><span id="looktext"></span><div class="prog" id="prog"><i id="scanned"></i><i></i><i></i><i></i><i></i></div></div>
     <button class="cbtn" id="main"><span id="mainlabel"></span><span class="disc"><svg class="ic"><use id="mainicon" href="#pow-i"/></svg></span></button>
   </section>
   <div class="tiles" id="tiles" hidden></div>
@@ -54,7 +54,7 @@
 </main>
 
 <main id="choose" class="page sub" hidden>
-  <div class="head"><h2>Find the best</h2></div>
+  <div class="head"><h2>Find the best</h2><div class="seg" id="how" role="radiogroup" aria-label="How to look" hidden><label><input type="radio" name="how" value="find" checked>Usual</label><label><input type="radio" name="how" value="scan">Deep</label></div></div>
   <p class="said">Only the ticked configs are tested, now and when Rah looks again by itself.</p>
   <div class="row"><label class="by"><select aria-label="Group the configs"></select><svg class="ic"><use href="#chev-i"/></svg></label><span class="v" id="quick"></span></div>
   <div class="scroll list" id="ticks"></div>

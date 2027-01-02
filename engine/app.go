@@ -63,6 +63,7 @@ type App struct {
 	looked   time.Time
 	id       Identity
 	reach    Reach
+	open     []string // Cloudflare addresses found open on this line, see open.go
 	plain    *Tunnel
 	ownDNS   []string
 	other    string // the name of another VPN that is on
@@ -272,7 +273,7 @@ func (a *App) watchLine(ctx context.Context) {
 					go a.plain.Close()
 				}
 				if !line.Same(a.line) {
-					a.id, a.now = Identity{}, nil // whose line it is comes out in a moment
+					a.id, a.now, a.open = Identity{}, nil, nil // whose line it is comes out in a moment
 				}
 				a.line, a.haveLine, a.known = line, true, false
 				a.plain, _ = plainWay(line)
@@ -318,9 +319,16 @@ func (a *App) leaveLine(f func()) {
 func (a *App) lookAt(ctx context.Context, line Line) {
 	a.mu.Lock()
 	a.looked = time.Now().Round(0) // by the clock on the wall, which goes on during sleep
+	open := a.open
 	a.mu.Unlock()
 	t0 := time.Now()
-	id, reach := line.Look(ctx)
+	id, reach := line.Look(ctx, open)
+	a.mu.Lock()
+	since := a.open
+	a.mu.Unlock()
+	if reach != ReachWorld && !slices.Equal(open, since) { // found while it was looking
+		id, reach = line.Look(ctx, since)
+	}
 	if ctx.Err() != nil {
 		return
 	}

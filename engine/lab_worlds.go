@@ -68,6 +68,7 @@ type madeUp struct {
 	rtt      time.Duration
 	down, up float64
 	fade     bool           // the line falls to a fifth for three seconds out of nine
+	shut     bool           // it is searched the second way, see open.go
 	ways     map[string]way // by config name
 	edge     func(addr string) way
 	list     []*Config
@@ -399,7 +400,18 @@ func madeUpLines() map[string]func() *madeUp {
 			return seven(base("poor", 3, 1, 500), func(_, _ string, x *way) { x.loss = 0.06 })
 		},
 		"fast: 300/200, near": func() *madeUp { return seven(base("fast", 300, 200, 50), func(string, string, *way) {}) },
-		"single: one config":  func() *madeUp { w := base("single", 60, 30, 130); w.add("xhttp", "xhttp-1", way{}); return w },
+		"shut: nearly every address is silent, open ones are looked for first": func() *madeUp {
+			w := base("shut", 40, 15, 130)
+			w.shut = true
+			w.edge = func(a string) way {
+				if share := map[bool]float64{true: 0.03, false: 0.003}[slices.Contains(siteEdges, a)]; slices.Contains(knownEdges, a) || hash01(a+"shut") > share {
+					return way{loss: 1}
+				}
+				return way{rtt: time.Duration(40*hash01(a+"rtt")) * time.Millisecond}
+			}
+			return seven(w, func(string, string, *way) {})
+		},
+		"single: one config": func() *madeUp { w := base("single", 60, 30, 130); w.add("xhttp", "xhttp-1", way{}); return w },
 		"list: 120 servers, two thirds dead": func() *madeUp {
 			w := base("list", 80, 40, 60)
 			for i := range 120 {
@@ -527,6 +539,9 @@ func (w *madeUp) search(first func()) ([]Pick, []string, error) {
 		return true
 	}
 	s.onFirst = func(Route) { first() }
+	if w.shut {
+		s.given = openEdges(context.Background(), s.greet, nil, func(Opened) {})
+	}
 	picks, dead, err := s.run(context.Background())
 	if os.Getenv("SHOW") != "" {
 		showing.Lock()

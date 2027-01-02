@@ -93,7 +93,7 @@ func (a *App) LookOutside(now bool) {
 	a.mu.Lock()
 	on, age := a.phase == On, time.Since(a.outsideAt)
 	due := on && (now || age > outsideFor || a.there == nil && age > time.Minute)
-	line, no, moved := a.line, a.lineNo, a.online() && time.Since(a.looked) > outsideFor
+	line, open, no, moved := a.line, a.open, a.lineNo, a.online() && time.Since(a.looked) > outsideFor
 	if moved {
 		a.looked = time.Now().Round(0)
 	}
@@ -114,7 +114,7 @@ func (a *App) LookOutside(now bool) {
 	if moved {
 		go func() {
 			// Whoever does not answer now proves nothing: the connection has checks of its own for that.
-			if id, reach := line.Look(root); reach == ReachWorld {
+			if id, reach := line.Look(root, open); reach == ReachWorld {
 				a.set(func() {
 					if no == a.lineNo && id.Key == a.id.Key {
 						a.id = id

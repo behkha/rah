@@ -46,6 +46,10 @@ func main() {
 		engine.LabProxy(text, port)
 		return
 	}
+	if os.Getenv("LAB") == "open" {
+		engine.LabOpen(text)
+		return
+	}
 	if os.Getenv("LAB") == "pass" {
 		engine.LabPass(text)
 		return

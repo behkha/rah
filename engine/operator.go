@@ -11,6 +11,7 @@ import (
 	"io"
 	"net/http"
 	"net/netip"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -173,14 +174,16 @@ const (
 	ReachWorld
 )
 
-// Look asks the plain line for its public address, without the local DNS and without any VPN that is on.
-func (l Line) Look(whole context.Context) (Identity, Reach) {
+// Look asks the plain line for its public address, without the local DNS and without any VPN that is on. open are Cloudflare addresses
+// that the person had it find, on a line where the usual ones are silent.
+func (l Line) Look(whole context.Context, open []string) (Identity, Reach) {
 	ctx, cancel := context.WithTimeout(whole, 7*time.Second)
 	defer cancel()
 	type answer struct{ ip, loc string }
-	found := make(chan answer, 2*len(knownEdges))
+	edges := slices.Concat(open[:min(5, len(open))], knownEdges)
+	found := make(chan answer, 2*len(edges))
 	var wg sync.WaitGroup
-	for _, edge := range knownEdges {
+	for _, edge := range edges {
 		for _, secure := range []bool{true, false} {
 			wg.Add(1)
 			go func() {
@@ -227,11 +230,12 @@ collect:
 	if best.ip != "" {
 		return identify(best.ip, best.loc), ReachWorld
 	}
-	// Large Iranian resolvers, by address. They answer when only the country's own network is up.
+	// Large Iranian resolvers and websites, by address. They answer when only the country's own network is up, the resolvers not everywhere.
 	lctx, stop := context.WithTimeout(whole, 4*time.Second)
 	defer stop()
-	local := make(chan bool, 3)
-	for _, a := range []string{"217.218.155.155:53", "217.218.127.127:53", "5.200.200.200:53"} {
+	near := []string{"217.218.155.155:53", "217.218.127.127:53", "5.200.200.200:53", "185.143.233.200:443", "185.188.107.12:443", "185.147.179.11:443"}
+	local := make(chan bool, len(near))
+	for _, a := range near {
 		go func() {
 			c, err := l.Dial(lctx, "tcp", a)
 			if err == nil {
@@ -240,7 +244,7 @@ collect:
 			local <- err == nil
 		}()
 	}
-	for range 3 {
+	for range near {
 		if <-local {
 			return Identity{}, ReachLocal
 		}

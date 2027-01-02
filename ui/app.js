@@ -61,7 +61,7 @@ function home() {
     connecting: ["dots", n?.known ? "Connecting" : "Trying your configs", "Stop", "off", "disconnect"],
     ending: ["dots", "Disconnecting", "Connect", "pow", "connect"],
     noline: ["warn", S.line ? `No internet on ${line}` : "This computer is offline", "Try again", "again", "connect"],
-    local: ["warn", "Only sites inside Iran answer", "Try again", "again", "connect"],
+    local: ["warn", "Only sites inside Iran answer", ...(S.find ? ["Stop", "off", "disconnect"] : S.fronts ? ["Deep scan", "find", "deep"] : ["Try again", "again", "connect"])],
     empty: ["dots", "No configs yet", "Add configs", "plus", "add"],
     again: ["warn", "Not connected yet", "Stop trying", "off", "disconnect"],
     off: ["off", "Not connected", "Connect", "pow", "connect"],
@@ -69,19 +69,20 @@ function home() {
   tiles(); route(S.phase === "on");
   use("sticon", ic); text("status", words); text("mainlabel", label); use("mainicon", mic); $("main").dataset.do = cmd;
 
-  const look = S.find && S.phase !== "connecting";
+  const open = S.find?.open, opening = open && !S.find.rows.length, look = S.find && (S.phase !== "connecting" || opening); // a deep scan begins with a look for open addresses
   $("look").hidden = !look;
   if (look) {
-    text("looktext", `${S.phase === "on" ? "Looking for a faster one" : "Testing your configs"}, ${left(S.find.left)}`);
-    [...$("prog").children].forEach((x, i) => x.style.setProperty("--w", `${Math.round(S.find.parts[i] * 100)}%`));
+    text("looktext", opening ? `Looking for open addresses: ${open.tried} tried, ${open.found} open` : `${S.phase === "on" ? "Looking for a faster one" : "Testing your configs"}, ${left(S.find.left)}`);
+    $("prog").classList.toggle("deep", !!open);
+    [opening ? open.part : 1, ...S.find.parts].forEach((x, i) => $("prog").children[i].style.setProperty("--w", `${Math.round(x * 100)}%`));
   }
   const w = S.now, has = w && (w.down > 0 || w.open > 0);
   fact("down", has ? speed(w.down) : "", "Mbit/s"); fact("up", has && w.up > 0 ? speed(w.up) : "", "Mbit/s"); fact("open", has ? secs(w.open) : "", "s");
   const passed = S.find?.rows.filter(r => !["waiting", "trying", "silent"].includes(r.state)).length;
-  text("cfg", w?.name ?? (S.phase === "connecting" && S.find ? `${passed} of ${S.find.rows.length} passed so far` : none ? "" : `${S.configs.length} configs`));
+  text("cfg", w?.name ?? (S.phase === "connecting" && S.find && !opening ? `${passed} of ${S.find.rows.length} passed so far` : none ? "" : `${S.configs.length} configs`));
   $("toconfigs").parentNode.hidden = none; $("facts").hidden = none; $("tophone").hidden = !w;
 
-  const waits = S.want && (S.phase === "noline" || S.phase === "local");
+  const waits = S.want && !S.find && (S.phase === "noline" || S.phase === "local");
   const stuck = S.phase === "on" && S.tunnels.find(t => t.state === "waiting");
   const note = S.note
     ?? (stuck ? { kind: "warn", text: `${stuck.name} ${stuck.configs.length ? "finds no way through here." : "has no configs left."}`, ...(stuck.configs.length ? { label: "Use the main tunnel", do: "borrow" } : { label: "Choose configs", do: "tunnel" }), key: stuck.way, fixed: true } : null)
@@ -94,7 +95,7 @@ function home() {
   if (note) {
     $("note").className = `note ${note.kind}`;
     text("notetext", note.text);
-    $("noteact").hidden = !note.do; text("noteact", note.label ?? ""); $("noteact").dataset.do = note.do ?? ""; $("noteact").dataset.key = note.key ?? "";
+    $("noteact").hidden = !note.do || note.do === "scan" && cmd === "deep"; text("noteact", note.label ?? ""); $("noteact").dataset.do = note.do ?? ""; $("noteact").dataset.key = note.key ?? "";
     $("noteoff").hidden = !!note.fixed;
   }
   clearTimeout(noteTimer);
@@ -145,7 +146,7 @@ function fact(id, value, unit) {
   $(id).dataset.v = want;
   $(id).replaceChildren(...(value ? [`${value} `, el("small", "", unit)] : ["–"]));
 }
-$("main").onclick = e => e.currentTarget.dataset.do === "add" ? go("add") : act(e.currentTarget.dataset.do);
+$("main").onclick = e => { const d = e.currentTarget.dataset.do; d === "add" ? go("add") : d === "deep" ? act("scan", { on: true }) : act(d); };
 $("find").onclick = () => S.find ? act("stopfind") : toChoose();
 $("fewer").onclick = () => toChoose();
 $("noteoff").onclick = () => act("dismiss");
@@ -333,8 +334,11 @@ $("ping").onclick = e => { const [, open] = tabs(); act(e.currentTarget.dataset.
 
 // ---- ticking configs: what a search looks at, and what an extra tunnel uses ----
 let ticks = new Set();
+const how = () => document.querySelector("#how :checked").value; // find, or scan for a deep one
+for (const i of $("how").querySelectorAll("input")) i.onchange = () => draw();
 function toChoose() {
   if (S.configs.length < 2) return act("find");
+  $("how").querySelector("input").checked = true; // the usual way, unless somebody wants the other one now
   ticks = new Set(keys(S.configs.filter(c => c.chosen)));
   go("choose");
 }
@@ -365,12 +369,14 @@ function choose() {
   tickRows($("ticks"));
   const take = which => () => { ticks = new Set(keys(S.configs.filter(which))); draw(); };
   keep($("quick"), () => $("quick").replaceChildren(button("sbtn", "All", take(() => true)), ...(S.configs.some(answers) ? [button("sbtn", "Answered", take(answers))] : []), button("sbtn", "None", take(() => false))));
-  const takes = S.takes[0] + S.takes[1] * on.length, cur = S.configs.find(c => c.current);
-  text("takes", !online() ? "There is no internet at the moment." : !on.length ? "Tick at least one." : `Takes about ${takes > 90 ? `${Math.round(takes / 60)} minutes` : takes > 55 ? "a minute" : `${fives(takes)} seconds`}.${cur && !on.includes(cur) ? ` ${cur.name} runs along, to compare.` : ""}`);
+  const deep = how() === "scan", takes = S.takes[0] + S.takes[1] * on.length + (deep ? 25 : 0), cur = S.configs.find(c => c.current);
+  $("how").hidden = !S.fronts;
+  const time = takes > 90 ? `${Math.round(takes / 60)} minutes` : deep || takes > 55 ? "a minute" : `${fives(takes)} seconds`;
+  text("takes", !online() ? "There is no internet at the moment." : !on.length ? "Tick at least one." : `Takes ${deep ? "up to" : "about"} ${time}.${cur && !on.includes(cur) ? ` ${cur.name} runs along, to compare.` : ""}`);
   $("dofind").disabled = !on.length || !online();
-  text("dofind", on.length === 1 ? "Test this one" : on.length ? `Find the best of ${on.length}` : "Find the best");
+  text("dofind", deep ? on.length > 1 ? `Deep scan of ${on.length}` : "Deep scan" : on.length === 1 ? "Test this one" : on.length ? `Find the best of ${on.length}` : "Find the best");
 }
-$("dofind").onclick = () => { act("find", { keys: keys(S.configs.filter(c => ticks.has(c.key))) }); goBack(); };
+$("dofind").onclick = () => { act(how(), { keys: keys(S.configs.filter(c => ticks.has(c.key))) }); goBack(); };
 
 // ---- adding ----
 let checkTimer = 0;

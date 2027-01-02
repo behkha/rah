@@ -39,8 +39,9 @@ gofmt -l . ; go vet . ./engine && GOOS=windows go vet . ./engine && GOMAXPROCS=5
 GOMAXPROCS=5 go build -tags lab -ldflags='-s -w' -o /tmp/rah-lab ./cmd/lab
 LAB=pass /tmp/rah-lab configs.txt     # which configs get through, three times: the same ones each time
 /tmp/rah-lab configs.txt              # a full search and what each route in it was worth: about 12 s with nine configs
-GODEBUG=x509usefallbackroots=1 LAB=worlds TIMES=3 /tmp/rah-lab    # searches on twelve made-up lines, a minute and a half, no line needed
+GODEBUG=x509usefallbackroots=1 LAB=worlds TIMES=3 /tmp/rah-lab    # searches on thirteen made-up lines, a minute and a half, no line needed
 LABDNS=google LAB=names /tmp/rah-lab configs.txt    # names as programs get them: no 10.10.34.x for YouTube
+LAB=open /tmp/rah-lab configs.txt     # the usual search, then a deep scan (open.go) and the search over what it found
 ```
 Who hears the names, and where the first config that works comes out:
 ```bash
@@ -48,6 +49,12 @@ LABDNS=217.218.155.155 LAB=leak /tmp/rah-lab configs.txt
 ```
 "past the tunnel" has to be `leak` on a line in Iran: there it asks the Iranian server in LABDNS as a program would whose names leak. "as
 browsers do" has to be `none`, "nobody answers" `unknown`, "own server" `chosen`. "as programs do now" is what this computer really does.
+
+### A deep scan
+`SHUT="<addresses>"` before `LAB=open` counts addresses as shut: with those of `knownEdges` and of the links it is the line as Rah sees it in a
+shutdown. Measured on 2027-01-02 on a cut-off line: 16 open of 170 tried in 2.3 s. The made-up line "shut" has far fewer and is searched this
+way: a first page within 15 s, never nothing. For the window build a copy whose `knownEdges` are shut addresses: it has to say "Only sites inside
+Iran answer" and "Deep scan", and one click connects (mode Proxy, so that nothing on the computer changes). `build/edges.py` renews the list.
 
 ### Inside pings
 A config with `xicmp` needs a server with the rights to answer pings itself, so no far end on this computer can stand in for it. With a file
