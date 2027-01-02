@@ -39,7 +39,7 @@ gofmt -l . ; go vet . ./engine && GOOS=windows go vet . ./engine && GOMAXPROCS=5
 GOMAXPROCS=5 go build -tags lab -ldflags='-s -w' -o /tmp/rah-lab ./cmd/lab
 LAB=pass /tmp/rah-lab configs.txt     # which configs get through, three times: the same ones each time
 /tmp/rah-lab configs.txt              # a full search and what each route in it was worth: about 12 s with nine configs
-GODEBUG=x509usefallbackroots=1 LAB=worlds TIMES=3 /tmp/rah-lab    # searches on thirteen made-up lines, a minute and a half, no line needed
+GODEBUG=x509usefallbackroots=1 LAB=worlds TIMES=3 /tmp/rah-lab    # searches on twelve made-up lines, a minute and a half, no line needed
 LABDNS=google LAB=names /tmp/rah-lab configs.txt    # names as programs get them: no 10.10.34.x for YouTube
 ```
 Who hears the names, and where the first config that works comes out:

@@ -140,8 +140,8 @@ it, or nowhere. Each way is a group. Add to it what should go there, or click an
 - Some operators drop what you send to a server, all of it or three packets in ten, so that uploads stand still. Pings mostly get through.
   A `hysteria2` link that names Xray’s `xicmp` in its settings (`fm`) travels inside them, and Rah shows it as ICMP. It needs a server that
   is set up for that. On Windows it also needs the permission Rah asks for to cover the whole computer.
-- On some days a line is cut off from the world and only sites in Iran answer. Single Cloudflare addresses may stay open even then, three in
-  a hundred on 2 January 2027, and configs ran at full speed through them. Rah knocks on 900 of them and uses what it finds.
+- Where a line is cut off from the world and only sites in Iran answer, Rah still tries every config that leads to a server of its own,
+  not through Cloudflare. Some get through even then.
 - Name lookups are the last thing to be cut off. A `vless` link over `kcp` that names Xray’s `xdns` in its settings (`fm`) travels inside
   them, and Rah shows it as DNS. It carries a few Mbit/s, enough for messages and pages, so Rah uses it only while no other config gets
   through and looks for a better one every five minutes. It needs a server that is in charge of a zone of your own.

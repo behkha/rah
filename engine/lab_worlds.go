@@ -338,16 +338,6 @@ func madeUpLines() map[string]func() *madeUp {
 	}
 	return map[string]func() *madeUp{
 		"even: all alike, a line of 60/30": func() *madeUp { return seven(base("even", 60, 30, 130), func(string, string, *way) {}) },
-		"shut: three addresses in a hundred are open": func() *madeUp {
-			w := seven(base("shut", 60, 30, 50), func(string, string, *way) {})
-			w.edge = func(a string) way {
-				if hash01(a) < 0.97 {
-					return way{loss: 1}
-				}
-				return way{rtt: time.Duration(40*hash01(a+"rtt")) * time.Millisecond}
-			}
-			return w
-		},
 		"one good: all but one are throttled": func() *madeUp {
 			return seven(base("one good", 60, 30, 130), func(_, name string, x *way) {
 				if x.down, x.up = 6, 3; name == "ws-5" {
@@ -535,18 +525,6 @@ func (w *madeUp) search(first func()) ([]Pick, []string, error) {
 		}
 		pause(ctx, 2*(w.rtt+e.rtt))
 		return true
-	}
-	s.around = func(ctx context.Context) (open []string) { // as lookAround does, with its pace
-		for _, a := range randomEdges(900) {
-			if e := w.edge(a); e.loss < 1 || e.greets {
-				open = append(open, a)
-			}
-		}
-		pause(ctx, 3500*time.Millisecond)
-		return open[:min(24, len(open))]
-	}
-	if os.Getenv("AROUND") == "no" {
-		s.around = nil
 	}
 	s.onFirst = func(Route) { first() }
 	picks, dead, err := s.run(context.Background())
