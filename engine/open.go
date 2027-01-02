@@ -215,6 +215,7 @@ func (a *App) runScan(ctx context.Context, f *finding, line Line, first []string
 		}
 		a.set(func() { a.note = n })
 		lost = false // and the search goes on with the configs that need none of them, down to the last resort
+		ring(a.wake) // whoever wants to connect takes the first that gets through
 	}
 	if same && lost {
 		a.lookAt(ctx, line) // over one of these it shows whose line it is, and that there is a way out
