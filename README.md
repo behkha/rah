@@ -99,6 +99,9 @@ own.
 - **Find the best** asks which configs to test. One tick takes a whole subscription, and the fewer you take, the sooner it is
   done. Rah remembers the choice and keeps to it when it looks again by itself. If none of them gets through on a network, it
   offers the others there. While Rah is testing a long list, **Choose configs** on the first page cuts it down.
+- **Deep**, beside **Usual** on that page, is a second way to look, for days when nearly everything is shut. It first tries up to 1,600
+  Cloudflare addresses, those of well-known sites before all others, until it has some that are open, and then tests your configs over
+  them. Rah never does that by itself.
 - A subscription has the name its provider gave it. To choose one yourself, put it behind the address: `https://…#My name`.
   **Remove** on its tab takes it out again, with its configs. If you are connected through it, Rah moves to another one.
 
@@ -141,7 +144,8 @@ it, or nowhere. Each way is a group. Add to it what should go there, or click an
   A `hysteria2` link that names Xray’s `xicmp` in its settings (`fm`) travels inside them, and Rah shows it as ICMP. It needs a server that
   is set up for that. On Windows it also needs the permission Rah asks for to cover the whole computer.
 - Where a line is cut off from the world and only sites in Iran answer, Rah still tries every config that leads to a server of its own,
-  not through Cloudflare. Some get through even then.
+  not through Cloudflare. Some get through even then. For the others the big button says **Deep scan**: it looks for Cloudflare addresses
+  that are still open and connects over the best of them.
 - Iranian sites skip the tunnel. You can change that in the settings.
 - Your links stay on your computer. Rah has no account and collects nothing.
 - Rah asks Cloudflare for your public address to see which operator you are on, and public DNS servers for names. Speed is

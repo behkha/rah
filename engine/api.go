@@ -51,6 +51,7 @@ type View struct {
 	Networks []NetView  `json:"networks"`
 	Subs     []SubView  `json:"subs"`
 	Takes    [2]float64 `json:"takes"`           // seconds a search takes: at least, and more for each config
+	Fronts   bool       `json:"fronts"`          // some config goes through Cloudflare, so looking for open addresses makes sense
 	Update   *UpdView   `json:"update"`          // a newer version of the app
 	Look     bool       `json:"look"`            // it looks for one by itself
 	Other    string     `json:"other,omitempty"` // another VPN that is on
@@ -133,7 +134,7 @@ type ConfView struct {
 func (a *App) State() View {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	v := View{N: a.version, Version: Version, Phase: a.phase, Want: a.want, Covers: a.covers, Find: a.progress, Note: a.note, Configs: []ConfView{}, Networks: []NetView{}, Subs: []SubView{}, Rules: []Rule{}, Tunnels: []TunView{}, Other: a.other, OwnDNS: a.ownDNS, Tongues: a.tongues, Takes: searchTakes}
+	v := View{N: a.version, Version: Version, Phase: a.phase, Want: a.want, Covers: a.covers, Find: a.progress, Note: a.note, Configs: []ConfView{}, Networks: []NetView{}, Subs: []SubView{}, Rules: []Rule{}, Tunnels: []TunView{}, Other: a.other, OwnDNS: a.ownDNS, Tongues: a.tongues, Takes: searchTakes, Fronts: a.fronts()}
 	if a.haveLine {
 		v.Line = a.line.Kind
 	}
@@ -319,7 +320,7 @@ func (a *App) Do(ctx context.Context, q Ask) (r Answer) {
 		about = fmt.Sprintf(" with %d configs", len(q.Keys))
 	}
 	switch q.Do {
-	case "mode", "setdoor", "iran", "rest", "lend", "borrow", "move", "find", "stopfind", "all", "ping", "endping", "add", "remove", "removesub", "use", "best", "dns", "forget", "updates", "look", "update", "stopfetch", "see", "addsites", "removesite":
+	case "mode", "setdoor", "iran", "rest", "lend", "borrow", "move", "find", "scan", "stopfind", "all", "ping", "endping", "add", "remove", "removesub", "use", "best", "dns", "forget", "updates", "look", "update", "stopfetch", "see", "addsites", "removesite":
 		note("asked for %s%s", q.Do, about)
 	}
 	switch q.Do {
@@ -335,6 +336,11 @@ func (a *App) Do(ctx context.Context, q Ask) (r Answer) {
 			a.StopFind() // one that looks at others
 		}
 		a.Find()
+	case "scan": // the second way to search, see open.go
+		if len(q.Keys) > 0 {
+			a.Choose(q.Keys)
+		}
+		a.Scan(q.On)
 	case "all": // on this network the others as well, after none of the chosen ones got through. Elsewhere the choice stays
 		a.mu.Lock()
 		here, waits := a.id.Key, a.want && a.phase != On

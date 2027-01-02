@@ -29,8 +29,9 @@ type Row struct {
 
 // Progress is a snapshot of a running search.
 type Progress struct {
-	Parts [stages]float64 `json:"parts"` // how far each stage is, 0 to 1
-	Left  int             `json:"left"`  // seconds, estimated
+	Open  *Opened         `json:"open,omitempty"` // before the search: how far the look for open addresses is
+	Parts [stages]float64 `json:"parts"`          // how far each stage is, 0 to 1
+	Left  int             `json:"left"`           // seconds, estimated
 	Rows  []Row           `json:"rows"`
 }
 
@@ -136,6 +137,7 @@ type search struct {
 
 	open    func(Route) (tunnel, error)
 	greet   func(ctx context.Context, addr string) bool
+	given   []string    // Cloudflare addresses known to be open, quickest first: then no others are looked for
 	onFirst func(Route) // called once, with the first route that lets a page through
 	report  func(Progress)
 
@@ -628,6 +630,12 @@ func (s *search) findEdges(ctx context.Context) {
 		}
 	}
 	if !slices.ContainsFunc(s.entries, func(e *entry) bool { return e.Front }) {
+		return
+	}
+	if len(s.given) > 0 {
+		s.mu.Lock()
+		s.edges, s.places = slices.Clone(s.given), apart(s.given, 3)
+		s.mu.Unlock()
 		return
 	}
 	n := 180

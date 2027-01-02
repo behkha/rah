@@ -212,10 +212,10 @@ func (a *App) astray(ctx context.Context, c *conn) bool {
 		return true // the wish has changed; nothing was wrong
 	}
 	a.mu.Lock()
-	line, cut := a.line, a.reach != ReachWorld
+	line, open, cut := a.line, a.open, a.reach != ReachWorld
 	a.mu.Unlock()
 	t0 := time.Now()
-	id, reach := line.Look(ctx)
+	id, reach := line.Look(ctx, open)
 	if ctx.Err() == nil {
 		note("line: asked again because no route answers: %s, %.1f s", whose(id, reach), time.Since(t0).Seconds())
 	}

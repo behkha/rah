@@ -51,6 +51,7 @@ button:disabled, [aria-disabled=true] { opacity: .45; }
 .prog i { border-radius: 9px; overflow: hidden; background: color-mix(in oklab, currentColor 20%, transparent); }
 .prog i::after { content: ""; display: block; height: 100%; width: var(--w, 0); background: currentColor; border-radius: 9px; transition: width .5s var(--ease); }
 .prog.one { grid-template-columns: 1fr; flex: none; }
+.prog.deep { grid-template-columns: 2fr 1fr 1fr 2fr 2fr; } .prog:not(.deep) > #scanned { display: none; } /* a deep scan looks for open addresses first */
 .cbtn { display: flex; align-items: center; justify-content: center; border-radius: var(--rf); font-weight: 500; font-size: 15px; background: var(--cm); color: var(--ocm); transition: background .16s; }
 .field .cbtn { margin-top: auto; flex: none; height: 52px; width: 100%; font-size: 16px; justify-content: space-between; padding: 0 7px 0 22px; background: var(--fc); color: var(--fo); }
 .look:not([hidden]) + .cbtn { margin-top: 0; }

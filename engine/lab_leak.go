@@ -19,7 +19,7 @@ func LabLeak(text string) {
 		fmt.Println(err)
 		return
 	}
-	id, _ := line.Look(ctx)
+	id, _ := line.Look(ctx, nil)
 	fmt.Printf("the line is %s's, country %s\n", id.Name, id.Country)
 	links, _ := ParseLinks(text)
 	pw, err := plainWay(line)
