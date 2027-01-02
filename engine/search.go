@@ -57,6 +57,7 @@ type entry struct {
 	row    Row
 	heard  int       // its routes with a first page
 	passed []*runner // those with a second one: they got through
+	last   bool      // it has a turn only when no other config gets through, and comes after all others, see on
 }
 
 // runner is one route of a config, with a tunnel of its own.
@@ -74,6 +75,7 @@ type runner struct {
 	whole  float64     // what that may mean alone, were the line the only limit
 	few    bool        // that was in a small heat
 	alone  bool        // it was measured alone
+	proof  float64     // seconds for the pages and the small load, see prove
 	spare  chan second // for that test
 	old    []tunnel    // what it does not need any more
 }
@@ -120,7 +122,7 @@ func (r *runner) openly() bool {
 
 // byWorth ranks routes with what is known about their speed. Call with the search's mu held.
 func byWorth(a, b *runner) int {
-	return cmp.Or(b2i(a.e.Link.zone != "")-b2i(b.e.Link.zone != ""), b2i(a.setup.Mux > 0)-b2i(b.setup.Mux > 0), cmp.Compare(a.m.Score(), b.m.Score()), cmp.Compare(a.cost(), b.cost()))
+	return cmp.Or(b2i(a.e.last)-b2i(b.e.last), b2i(a.setup.Mux > 0)-b2i(b.setup.Mux > 0), cmp.Compare(a.m.Score(), b.m.Score()), cmp.Compare(a.cost(), b.cost()))
 }
 
 func (r *runner) is(p Pick) bool {
@@ -134,7 +136,7 @@ type search struct {
 	prefer  []Pick // what worked here before, tried first
 	now     *Pick  // the route in use: always measured alone, so that the winner can be compared with it
 	saver   bool   // spare the data volume (phone lines)
-	others  bool   // there are others than configs inside name lookups, which then only have a turn when none of those gets through
+	cut     bool   // the line is cut off from the world
 
 	open    func(Route) (tunnel, error)
 	greet   func(ctx context.Context, addr string) bool
@@ -154,6 +156,8 @@ type search struct {
 	edges    []string          // Cloudflare addresses that answer here, quickest first
 	places   []string          // three of them, on which every config begins
 	heard    []*runner         // routes with a first page
+	proven   []*runner         // on a line that is cut off: those that have carried a small load as well
+	told     bool              // onFirst has been called
 	first    chan struct{}     // closed with the first of them
 	carries  map[string]bool   // addresses that have carried a page
 	best     *runner           // of those measured alone
@@ -182,10 +186,21 @@ func newSearch(line Line, plain dialFunc, configs []*Config, network Network, no
 	}
 	for _, c := range configs {
 		s.entries = append(s.entries, &entry{Config: c})
-		s.others = s.others || c.Link.zone == "" && (now == nil || c.Key != now.Config)
 	}
+	s.on(false)
 	s.reset()
 	return s
+}
+
+// on says what line it is. Name lookups carry a hundredth of what a line does, and the less they are used, the longer nobody minds them. So
+// a config inside them only has a turn when none of the others gets through. On a line that is cut off it is as good as the few others, or
+// better, and takes part like any config.
+func (s *search) on(cut bool) {
+	s.cut = cut
+	others := slices.ContainsFunc(s.entries, func(e *entry) bool { return e.Link.zone == "" && (s.now == nil || e.Key != s.now.Config) })
+	for _, e := range s.entries {
+		e.last = e.Link.zone != "" && others && !cut
+	}
 }
 
 // reset forgets what was found so far: a full search may follow one of the best known routes.
@@ -193,7 +208,7 @@ func (s *search) reset() {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	for _, e := range s.entries {
-		*e = entry{Config: e.Config, row: Row{Config: e.Key, Name: e.Name, State: "waiting"}}
+		*e = entry{Config: e.Config, last: e.last, row: Row{Config: e.Key, Name: e.Name, State: "waiting"}}
 	}
 	s.p, s.since = Progress{}, [stages]time.Time{}
 	s.est = [stages]float64{1, 2, 2.5, searchTakes[0] - 5.5 + searchTakes[1]*float64(len(s.entries))}
@@ -201,6 +216,7 @@ func (s *search) reset() {
 	s.small, s.cap, s.slow, s.began = false, 0, map[string]bool{}, time.Now()
 	s.first, s.keys, s.carries = make(chan struct{}), make(chan struct{}), map[string]bool{}
 	s.down, s.up = 0, 0
+	s.proven, s.told = nil, false
 }
 
 // begin says that a stage starts now, and how many seconds it should take. The bars run by the clock.
@@ -256,6 +272,7 @@ func (s *search) run(ctx context.Context) (picks []Pick, dead []string, err erro
 	if field := s.passStage(ctx); len(field) > 0 {
 		s.race(ctx, field, true)
 	}
+	s.lastTurn(ctx)
 	if whole.Err() != nil {
 		return nil, nil, whole.Err()
 	}
@@ -267,6 +284,11 @@ func (s *search) run(ctx context.Context) (picks []Pick, dead []string, err erro
 	}
 	if picks = s.picks(); len(picks) == 0 {
 		return nil, dead, errNothingPasses
+	}
+	for _, e := range s.entries { // in case none has proved itself
+		if e.Key == picks[0].Config {
+			s.tell(s.route(&runner{e: e, addr: picks[0].Addr, setup: picks[0].Setup}))
+		}
 	}
 	return picks, dead, nil
 }
@@ -409,7 +431,7 @@ func (s *search) earlyJobs() (jobs []job) {
 	for _, p := range s.prefer { // what worked here last time goes first
 		for _, e := range s.entries {
 			if e.Key == p.Config && len(jobs) < 4 {
-				jobs = append(jobs, job{r: &runner{e: e, setup: p.Setup, addr: p.Addr}, last: s.lastly(e)})
+				jobs = append(jobs, job{r: &runner{e: e, setup: p.Setup, addr: p.Addr}, last: e.last})
 			}
 		}
 	}
@@ -421,7 +443,7 @@ func (s *search) earlyJobs() (jobs []job) {
 				continue // there is only one way for it
 			}
 			if d, a := e.Link.doors(e.Front, false), s.addrs(e); try.door < len(d) && try.place < len(a) {
-				jobs = append(jobs, job{&runner{e: e, setup: d[try.door], addr: a[try.place]}, round > 0, e.Front && try.place > 0, s.lastly(e)})
+				jobs = append(jobs, job{&runner{e: e, setup: d[try.door], addr: a[try.place]}, round > 0, e.Front && try.place > 0, e.last})
 			}
 		}
 	}
@@ -508,14 +530,8 @@ func (s *search) knock(ctx, quiet context.Context, jobs []job, handed func()) {
 		wg.Go(func() {
 			defer func() { <-busy }()
 			e := j.r.e
-			if j.last {
-				select {
-				case <-s.first:
-					return
-				case <-ctx.Done():
-					return
-				case <-time.After(3 * time.Second):
-				}
+			if j.last && !s.stuck(ctx) {
+				return
 			}
 			s.mu.Lock()
 			skip := j.later && e.heard > 0 || j.another && s.carries[s.places[0]]
@@ -561,8 +577,8 @@ func (s *search) ask(ctx, quiet context.Context, r *runner, limit time.Duration,
 	first := len(s.heard) == 1
 	s.mu.Unlock()
 	if first {
-		if s.onFirst != nil {
-			s.onFirst(s.route(r))
+		if !s.cut {
+			s.tell(s.route(r))
 		}
 		close(s.first)
 	}
@@ -584,8 +600,46 @@ func (s *search) ask(ctx, quiet context.Context, r *runner, limit time.Duration,
 		r.e.row.State = "passed"
 	}
 	s.mu.Unlock()
+	if s.cut {
+		s.wg.Go(func() { s.prove(ctx, r, t) })
+	}
 	for i := 0; i < more && quiet.Err() == nil; i++ {
 		s.page(ctx, quiet, r, c)
+	}
+}
+
+// tell names the first route that will do, once.
+func (s *search) tell(r Route) {
+	s.mu.Lock()
+	told := s.told
+	s.told = true
+	s.mu.Unlock()
+	if !told && s.onFirst != nil {
+		s.onFirst(r)
+	}
+}
+
+// prove loads a little over a route. On a line that is cut off a page is not enough to go by: what still answers there may take five
+// seconds for each, or hold back whatever is larger. So the quickest of those that carry something is taken, not the first that says hello.
+func (s *search) prove(ctx context.Context, r *runner, t tunnel) {
+	t0 := time.Now()
+	if !loads(ctx, t.Dial, 8*time.Second) {
+		return
+	}
+	s.mu.Lock()
+	r.proof = r.cost() + time.Since(t0).Seconds()
+	s.proven = append(s.proven, r)
+	first := len(s.proven) == 1
+	s.mu.Unlock()
+	if !first {
+		return
+	}
+	pause(ctx, 1500*time.Millisecond)
+	s.mu.Lock()
+	best := slices.MinFunc(s.proven, func(a, b *runner) int { return cmp.Compare(a.proof, b.proof) })
+	s.mu.Unlock()
+	if ctx.Err() == nil {
+		s.tell(s.route(best))
 	}
 }
 
@@ -766,13 +820,48 @@ func (s *search) field() (field []*runner) {
 	return append(sample(more, min(max(12-len(field), 2), 5)), field...)
 }
 
-// lastly says whether a config only has a turn when no other one gets through: name lookups carry a hundredth of what a line does, and
-// the less they are used, the longer nobody minds them.
-func (s *search) lastly(e *entry) bool { return e.Link.zone != "" && s.others }
+// lastTurn is for the last resort after all, when those that answered have turned out to be useless.
+func (s *search) lastTurn(ctx context.Context) {
+	s.mu.Lock()
+	useful := false
+	s.each(func(r *runner) { useful = useful || r.m.Works() })
+	s.mu.Unlock()
+	if useful || ctx.Err() != nil {
+		return
+	}
+	var field []*runner
+	for _, e := range s.entries {
+		if e.last && len(e.passed) == 0 {
+			r := &runner{e: e, addr: e.Addrs[0]}
+			if s.ask(ctx, ctx, r, 12*time.Second, 0); r.t != nil {
+				field = append(field, r)
+			}
+		}
+	}
+	s.race(ctx, field, false)
+}
+
+// stuck waits for one of the other configs to get through, and is true when none does for a while. A first page alone is not enough: on
+// bad days servers give one and then nothing more.
+func (s *search) stuck(ctx context.Context) bool {
+	wait := 3 * time.Second
+	for t0 := time.Now(); ctx.Err() == nil && time.Since(t0) < wait; pause(ctx, 50*time.Millisecond) {
+		s.mu.Lock()
+		through := slices.ContainsFunc(s.entries, func(o *entry) bool { return o.Link.zone == "" && len(o.passed) > 0 })
+		if len(s.heard) > 0 {
+			wait = 6 * time.Second
+		}
+		s.mu.Unlock()
+		if through {
+			return false
+		}
+	}
+	return ctx.Err() == nil
+}
 
 // spared says whether a config stays out of the race, because others have got through since it had its turn. Call with mu held.
 func (s *search) spared(e *entry) bool {
-	return s.lastly(e) && slices.ContainsFunc(s.entries, func(o *entry) bool { return o.Link.zone == "" && len(o.passed) > 0 })
+	return e.last && slices.ContainsFunc(s.entries, func(o *entry) bool { return o.Link.zone == "" && len(o.passed) > 0 })
 }
 
 // sample takes the first of some routes and fills up with others on a random address, whichever.
@@ -1299,6 +1388,9 @@ func (s *search) picks() (picks []Pick) {
 	all = s.firsts(all)
 	if i := slices.Index(all, s.best); i > 0 {
 		all = slices.Insert(slices.Delete(all, i, i+1), 0, s.best)
+	}
+	if s.cut { // what still gets through there is often half shut itself: whatever never failed goes before what is quicker when it works
+		slices.SortStableFunc(all, func(a, b *runner) int { return b2i(a.m.Fails > 0) - b2i(b.m.Fails > 0) })
 	}
 	for _, r := range all {
 		p := Pick{Config: r.e.Key, Name: r.e.Name, Addr: r.addr, Setup: r.setup, M: r.m, When: time.Now()}

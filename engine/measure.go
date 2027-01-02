@@ -109,6 +109,22 @@ func loader(ctx context.Context, dial dialFunc, host int, wait time.Duration) *h
 	return c
 }
 
+// loads says whether a tunnel carries more than a greeting: 150 KB within the limit.
+func loads(ctx context.Context, dial dialFunc, limit time.Duration) bool {
+	ctx, cancel := context.WithTimeout(ctx, limit)
+	defer cancel()
+	const enough = 150 << 10
+	c := browser(dial, true, limit)
+	defer c.CloseIdleConnections()
+	body := fetch(ctx, c, int(turn.Add(1)), 0, enough)
+	if body == nil {
+		return false
+	}
+	defer body.Close()
+	n, _ := io.Copy(io.Discard, io.LimitReader(body, enough))
+	return n == enough
+}
+
 // pull downloads over several routes at the same time and returns the Mbit/s each of them got. Every route has the three connections
 // its loader made and a clock of its own: dur, from its first byte on. One that begins long after the others is cut short. wait is how
 // long the first may take to begin, and most ends it for all, in bytes that came in together.

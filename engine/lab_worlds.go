@@ -70,6 +70,7 @@ type madeUp struct {
 	down, up float64
 	fade     bool           // the line falls to a fifth for three seconds out of nine
 	shut     bool           // it is searched the second way, see open.go
+	cut      bool           // cut off from the world
 	ways     map[string]way // by config name
 	edge     func(addr string) way
 	list     []*Config
@@ -419,6 +420,21 @@ func madeUpLines() map[string]func() *madeUp {
 			w.add("dns", "dns-10", way{rtt: -150 * time.Millisecond, down: 4, up: 0.6})
 			return w
 		},
+		"dns and one that chokes, on a line that is cut off": func() *madeUp {
+			w := base("dns and choking", 60, 30, 130)
+			w.cut = true
+			w.add("reality", "chokes-1", way{loss: 0.7, down: 5, up: 1})
+			w.add("reality", "chokes-2", way{loss: 0.85, down: 5, up: 1})
+			w.add("reality", "crawls-3", way{rtt: 1100 * time.Millisecond, down: 3, up: 0.3})
+			w.add("dns", "dns-4", way{down: 4, up: 0.6})
+			return w
+		},
+		"dns and one that chokes, on any other line": func() *madeUp {
+			w := base("dns and choking", 60, 30, 130)
+			w.add("reality", "chokes-1", way{loss: 0.85, down: 5, up: 1})
+			w.add("dns", "dns-2", way{down: 4, up: 0.6})
+			return w
+		},
 		"dns alone: everything else is shut": func() *madeUp {
 			w := seven(base("dns alone", 60, 30, 130), func(string, string, *way) {})
 			w.edge = func(string) way { return way{loss: 1} }
@@ -556,6 +572,7 @@ func (w *madeUp) search(first func()) ([]Pick, []string, error) {
 		return true
 	}
 	s.onFirst = func(Route) { first() }
+	s.on(w.cut)
 	if w.shut {
 		s.given = openEdges(context.Background(), s.greet, nil, func(Opened) {})
 	}

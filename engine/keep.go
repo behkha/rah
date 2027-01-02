@@ -302,15 +302,15 @@ func (a *App) firstAnswering(ctx context.Context, picks []Pick) (p Pick, ok bool
 		}
 	}(time.Now())
 	a.mu.Lock()
-	iface := a.line.Iface
+	iface, cut := a.line.Iface, a.reach != ReachWorld
 	a.mu.Unlock()
 	// Name lookups come last: on a bad day they may answer sooner than a config that carries a hundred times as much.
 	picks = slices.Clone(picks)
-	slices.SortStableFunc(picks, func(p, q Pick) int { return b2i(a.lookups(p)) - b2i(a.lookups(q)) })
+	slices.SortStableFunc(picks, func(p, q Pick) int { return b2i(a.lastly(p)) - b2i(a.lastly(q)) })
 	answers := make(chan int, len(picks))
 	for i, p := range picks {
 		go func() {
-			if r, ok := a.route(ctx, p); ok && knockOnce(ctx, r, iface) {
+			if r, ok := a.route(ctx, p); ok && knockOnce(ctx, r, iface, cut) {
 				answers <- i
 			} else {
 				answers <- -1
@@ -323,8 +323,8 @@ func (a *App) firstAnswering(ctx context.Context, picks []Pick) (p Pick, ok bool
 		select {
 		case i := <-answers:
 			if i >= 0 && (best < 0 || i < best) {
-				if best < 0 || a.lookups(picks[best]) && !a.lookups(picks[i]) {
-					grace = time.After(map[bool]time.Duration{true: 4 * time.Second, false: 700 * time.Millisecond}[a.lookups(picks[i])])
+				if best < 0 || a.lastly(picks[best]) && !a.lastly(picks[i]) {
+					grace = time.After(map[bool]time.Duration{true: 4 * time.Second, false: 700 * time.Millisecond}[a.lastly(picks[i])])
 				}
 				best = i
 			}
@@ -343,22 +343,26 @@ func (a *App) firstAnswering(ctx context.Context, picks []Pick) (p Pick, ok bool
 	return picks[best], true
 }
 
-// lookups says whether a route runs inside name lookups, the last resort.
-func (a *App) lookups(p Pick) bool {
-	c := a.has(p.Config)
-	return c != nil && c.Link.zone != ""
+// lastly says whether a route is the last resort: it runs inside name lookups, on a line that reaches the world. Where that is cut off, such
+// a route is as good as the few others, or better, and what was measured decides.
+func (a *App) lastly(p Pick) bool {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	c := a.config(p.Config)
+	return c != nil && c.Link.zone != "" && a.reach == ReachWorld
 }
 
-func knockOnce(ctx context.Context, r Route, iface string) bool {
+// knockOnce asks for a page over a route. On a line that is cut off it has to carry a little more than that, see prove.
+func knockOnce(ctx context.Context, r Route, iface string, cut bool) bool {
 	t, err := OpenTunnel(r, iface)
 	if err != nil {
 		return false
 	}
 	defer t.Close()
-	ctx, cancel := context.WithTimeout(ctx, 7*time.Second)
+	knock, cancel := context.WithTimeout(ctx, 7*time.Second)
 	defer cancel()
-	_, err = get204(ctx, browser(t.Dial, true, 6*time.Second))
-	return err == nil
+	_, err = get204(knock, browser(t.Dial, true, 6*time.Second))
+	return err == nil && (!cut || loads(ctx, t.Dial, 7*time.Second))
 }
 
 // explain finds out why nothing gets through, in words a person can use.
@@ -495,7 +499,7 @@ func (a *App) improve(ctx context.Context, c *conn, o *offer) {
 		return
 	}
 	best, score, known := picks[0], math.Inf(1), picks
-	if a.lookups(best) && !a.lookups(*now) { // should the one in use really be dead, health sees that soon enough
+	if a.lastly(best) && !a.lastly(*now) { // should the one in use really be dead, health sees that soon enough
 		return
 	}
 	if o.left[now.Config] { // connected while the search ran, with a config it did not look at: that has not failed
@@ -507,7 +511,7 @@ func (a *App) improve(ctx context.Context, c *conn, o *offer) {
 			score = p.M.Score()
 		}
 	}
-	if a.lookups(*now) && !a.lookups(best) {
+	if a.lastly(*now) && !a.lastly(best) {
 		score = math.Inf(1) // anything is better, whatever was measured
 	}
 	if best.same(*now) || best.M.Score() > 0.85*score {

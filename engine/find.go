@@ -190,6 +190,7 @@ func (a *App) prepare(f *finding, n Network, again bool) *search {
 	}
 	f.looks = configs
 	s := newSearch(a.line, a.plain.Dial, configs, n, now, a.line.Kind == "mobile" || byVolume[f.key])
+	s.on(a.reach != ReachWorld)
 	s.report = func(p Progress) {
 		if p.Open = f.opened; !f.over() {
 			a.set(func() { a.progress = &p })
