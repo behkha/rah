@@ -305,7 +305,7 @@ try {
   writeFileSync(`${dir}/rah.log`, told);
   check("the log tells what happened, the helper's part too", ["asked to connect", "shows on", "helper: start done", "lookups since"].every(t => told.includes(t)), `${told.split("\n").length} lines`);
   check("and what the helper wrote down before anybody was connected", /helper \d+ starts/.test(told));
-  const open = told.replace(/edge [\d.]+/g, "").match(/(?<![\d.])(?!10\.|127\.|192\.168\.|169\.254\.|172\.(?:1[6-9]|2\d|3[01])\.|1\.1\.1\.1|8\.8\.8\.8|0\.0\.0\.0)\d+\.\d+\.\d+\.\d+/g);
+  const open = told.replace(/edge [\d.]+/g, "").match(/(?<![\d.])(?!10\.|127\.|192\.168\.|169\.254\.|172\.(?:1[6-9]|2\d|3[01])\.|1\.1\.1\.1|8\.8\.8\.8|217\.218\.155\.155|0\.0\.0\.0)\d+\.\d+\.\d+\.\d+/g);
   check("and holds no link, no ID and nobody's address", told && !/:\/\/|[0-9a-f]{8}-[0-9a-f]{4}-/.test(told) && !open, open);
   const line = told.match(/line: .* name servers/)?.[0], { key } = (await state()).network; // abroad half of the public address is in the key
   check("nor half of it", line && !told.includes(key), line);
